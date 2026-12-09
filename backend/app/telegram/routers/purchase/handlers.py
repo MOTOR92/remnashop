@@ -658,6 +658,10 @@ async def on_confirm(
     try:
         result = await create_checkout(user, checkout_data(dialog_manager))
     except AppError as error:
+        if error.code is ErrorCode.CAPTCHA_FAILED:
+            await callback.answer()
+            await dialog_manager.start(MainMenu.CAPTCHA, data={"checkout": True})
+            return
         if error.code is ErrorCode.PAYMENTS_DISABLED:
             # the text promises a message once payments are back
             await join_payment_waitlist(user)

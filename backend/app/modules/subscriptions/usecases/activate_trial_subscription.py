@@ -2,7 +2,7 @@ from contextlib import suppress
 
 from app.core.constants import ZERO_AMOUNT
 from app.core.db.uow import UnitOfWork
-from app.core.enums import Currency, PurchaseType
+from app.core.enums import Currency, PurchaseChannel, PurchaseType
 from app.core.error_codes import ErrorCode
 from app.core.exceptions import ValidationError
 from app.core.security.permissions import Permission
@@ -17,6 +17,7 @@ from app.modules.subscriptions.dto import (
     SubscriptionDto,
 )
 from app.modules.subscriptions.eligibility import PurchaseEligibility
+from app.modules.subscriptions.trial_captcha import TrialCaptcha
 from app.modules.subscriptions.trials import pick_trial
 from app.modules.subscriptions.usecases.purchase_subscription import PurchaseSubscriptionUseCase
 from app.modules.users import UpdateUserDto, UserDto, UserRepository
@@ -34,6 +35,7 @@ class ActivateTrialSubscriptionUseCase(UseCase[ActivateTrialDto, SubscriptionDto
         eligibility: PurchaseEligibility,
         purchase_subscription_use_case: PurchaseSubscriptionUseCase,
         uow: UnitOfWork,
+        trial_captcha: TrialCaptcha,
     ) -> None:
         self._user_repository = user_repository
         self._plan_repository = plan_repository
@@ -42,6 +44,7 @@ class ActivateTrialSubscriptionUseCase(UseCase[ActivateTrialDto, SubscriptionDto
         self._eligibility = eligibility
         self._purchase_subscription_use_case = purchase_subscription_use_case
         self._uow = uow
+        self._trial_captcha = trial_captcha
 
     async def _execute(self, actor: UserDto, data: ActivateTrialDto) -> SubscriptionDto:
         async with self._uow:
@@ -74,6 +77,9 @@ class ActivateTrialSubscriptionUseCase(UseCase[ActivateTrialDto, SubscriptionDto
                 f"User '{actor.id}' is not in the required channel",
                 code=ErrorCode.TRIAL_CHANNEL_REQUIRED,
             )
+
+        if data.channel == PurchaseChannel.BOT and requirements.trial_captcha_enabled:
+            await self._trial_captcha.require_pass(actor.id)
 
         # Spend the flag before provisioning, not after: actor is loaded per
         # request, so two concurrent taps both read is_trial_available=True.

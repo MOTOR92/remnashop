@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, Query, status
 from app.api.dependencies.public import AuthContext, get_auth_context, get_current_user
 from app.api.errors import error_responses
 from app.core.config import AppConfig
+from app.core.enums import PurchaseChannel
 from app.modules.subscriptions.api.schemas import (
     DeviceListResponse,
     DeviceResponse,
@@ -102,7 +103,7 @@ async def activate_own_trial(
     actor: UserDto = Depends(get_current_user),
     auth: AuthContext = Depends(get_auth_context),
 ) -> OwnSubscriptionResponse:
-    data = ActivateTrialDto(mini_app=auth.telegram_mini_app)
+    data = ActivateTrialDto(mini_app=auth.telegram_mini_app, channel=PurchaseChannel.CABINET)
     return OwnSubscriptionResponse.from_dto(
         await activate(actor, data),
         secret=config.jwt_secret.get_secret_value(),

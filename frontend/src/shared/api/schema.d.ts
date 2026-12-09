@@ -961,6 +961,8 @@ export interface components {
             channel_required: boolean;
             /** Channel Url */
             channel_url: string | null;
+            /** Trial Captcha Enabled */
+            trial_captcha_enabled: boolean;
             /** Trial Channel Guard */
             trial_channel_guard: boolean;
         };
@@ -6502,6 +6504,8 @@ export interface components {
             channel_required?: boolean;
             /** Channel Url */
             channel_url?: string | null;
+            /** Trial Captcha Enabled */
+            trial_captcha_enabled?: boolean | null;
             /**
              * Trial Channel Guard
              * @default false

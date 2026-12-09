@@ -782,3 +782,19 @@ frg-subscription-recurring-next-check = Следующая проверка пл
 frg-purchase-recurring-preserved = Разовая оплата не отменяет ранее подключённое автопродление. Выключить его можно в карточке подписки.
 
 frg-purchase-recurring-plan-change = При смене тарифа автопродление прежней подписки отключается. Для нового тарифа нужно отдельное согласие.
+
+msg-trial-captcha = Подтвердите, что вы не робот. Выберите фигуру на картинке.
+msg-trial-captcha-cooldown = Слишком много неверных ответов. Попробуйте через 30 минут.
+msg-trial-captcha-unavailable = Проверка временно недоступна. Попробуйте позже.
+msg-trial-captcha-wrong = Неверный ответ. Попробуйте ещё раз.
+msg-trial-captcha-stale = Задание устарело. Выберите фигуру на новой картинке.
+btn-trial-captcha-back = Назад
+btn-trial-captcha-star = Звезда
+btn-trial-captcha-heart = Сердце
+btn-trial-captcha-triangle = Треугольник
+btn-trial-captcha-circle = Круг
+btn-trial-captcha-square = Квадрат
+btn-trial-captcha-cross = Крест
+btn-trial-captcha-moon = Месяц
+btn-trial-captcha-arrow = Стрелка
+msg-trial-captcha-passed = Проверка пройдена. Подтвердите заказ ещё раз.

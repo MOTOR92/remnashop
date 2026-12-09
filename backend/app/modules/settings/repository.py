@@ -172,6 +172,8 @@ class SettingsRepository:
         row.channel_id = data.channel_id
         row.channel_url = data.channel_url
         row.trial_channel_guard = data.trial_channel_guard
+        if data.trial_captcha_enabled is not None:
+            row.trial_captcha_enabled = data.trial_captcha_enabled
 
         await self.session.flush()
         await self.session.refresh(row)

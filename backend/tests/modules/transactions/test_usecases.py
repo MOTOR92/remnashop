@@ -5,10 +5,12 @@ from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any, Final, Optional
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import httpx
 import pytest
+from redis.asyncio import Redis
 from remnapy import RemnawaveSDK
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession
@@ -75,6 +77,7 @@ from app.modules.referrals import ReferralRepository
 from app.modules.settings import GetAccessSettingsUseCase, telegram_status
 from app.modules.settings.dto import (
     UpdateAccessSettingsDto,
+    UpdateBotRequirementsDto,
     UpdateBotSettingsDto,
     UpdateShopSettingsDto,
 )
@@ -82,6 +85,7 @@ from app.modules.settings.repository import SettingsRepository
 from app.modules.subscriptions import SubscriptionRepository
 from app.modules.subscriptions.dto import CreateSubscriptionDto
 from app.modules.subscriptions.idempotency_repository import PurchaseIdempotencyRepository
+from app.modules.subscriptions.trial_captcha import TrialCaptcha
 from app.modules.subscriptions.usecases.purchase_subscription import STALE_CLAIM_AFTER
 from app.modules.transactions.api.schemas import CreateCheckoutRequest
 from app.modules.transactions.checkout_pricing import CheckoutPricer
@@ -187,6 +191,7 @@ def create_checkout_use_case(
     legal_repository: LegalRepository,
     translation_repository: TranslationRepository,
     remnawave_sdk: RemnawaveSDK,
+    redis: Redis,
 ) -> CreateCheckoutUseCase:
     return CreateCheckoutUseCase(
         CheckoutPricer(
@@ -218,6 +223,7 @@ def create_checkout_use_case(
         LegalAcceptanceRecorder(legal_repository, translation_repository),
         FixedPaymentTexts(),
         make_recurring_checkout(plan_repository.session),
+        TrialCaptcha(redis),
     )
 
 
@@ -505,6 +511,7 @@ async def test_concurrent_free_checkouts_stop_at_the_cap(
             LegalAcceptanceRecorder(LegalRepository(session), TranslationRepository(session)),
             FixedPaymentTexts(),
             make_recurring_checkout(session),
+            AsyncMock(),
         )
         try:
             await use_case(
@@ -2785,3 +2792,49 @@ async def test_checkout_refuses_stale_expected_price_after_markup_change(
 
     assert error.value.code is ErrorCode.PRICE_CHANGED
     assert len(fake_gateway.create_payment_calls) == calls
+
+
+async def test_free_bot_checkout_requires_captcha(
+    create_checkout_use_case: CreateCheckoutUseCase,
+    _active_yookassa: None,
+    user_repository: UserRepository,
+    transaction_repository: TransactionRepository,
+    settings_repository: SettingsRepository,
+    plan_repository: PlanRepository,
+    uow: UnitOfWork,
+    actor: UserDto,
+    plan: PlanDto,
+    redis: Redis,
+) -> None:
+    trial = await plan_repository.update(UpdatePlanDto(plan_id=plan.id, is_trial=True))
+    await plan_repository.set_durations(
+        trial.id, [SetPlanDurationDto(days=30, order_index=0, base_price=Decimal("0"))]
+    )
+    async with uow:
+        await settings_repository.update_bot_requirements(
+            UpdateBotRequirementsDto(
+                channel_required=False,
+                channel_id=None,
+                channel_url=None,
+                trial_channel_guard=False,
+                trial_captcha_enabled=True,
+            )
+        )
+    dto = replace(
+        _checkout_dto(actor, trial),
+        channel=PurchaseChannel.BOT,
+        gateway_type=None,
+        in_telegram=True,
+    )
+    with pytest.raises(ValidationError) as error:
+        await create_checkout_use_case(actor, dto)
+    assert error.value.code == ErrorCode.CAPTCHA_FAILED
+    reloaded = await user_repository.find_by_id(actor.id)
+    assert reloaded is not None and reloaded.is_trial_available
+    captcha = TrialCaptcha(redis)
+    challenge = await captcha.challenge(actor.id)
+    assert challenge is not None
+    await captcha.answer(actor.id, challenge.nonce, challenge.answer)
+    result = await create_checkout_use_case(actor, dto)
+    order = await transaction_repository.get_by_id(result.order_id)
+    assert order.status == TransactionStatus.PAID

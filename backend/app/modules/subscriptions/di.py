@@ -25,6 +25,7 @@ from app.modules.subscriptions.tasks import (
     purchase_subscription_task,
     run_panel_sync_task,
 )
+from app.modules.subscriptions.trial_captcha import TrialCaptcha
 from app.modules.subscriptions.usage import PanelTrafficUsage
 from app.modules.subscriptions.usecases import (
     ActivateTrialSubscriptionUseCase,
@@ -103,6 +104,7 @@ class SubscriptionsProvider(Provider):
         PanelSubscriptionRevoker,
         PurchaseRollbackService,
         PanelTrafficUsage,
+        TrialCaptcha,
     )
     use_cases = provide_all(
         ListSubscriptionsUseCase,

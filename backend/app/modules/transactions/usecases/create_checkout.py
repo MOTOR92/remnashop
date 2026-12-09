@@ -43,6 +43,7 @@ from app.modules.subscriptions import (
     PurchaseSubscriptionDispatch,
     SubscriptionDto,
     SubscriptionRepository,
+    TrialCaptcha,
     get_owned_target,
 )
 from app.modules.transactions.checkout_pricing import CheckoutPricer, link_code_matches
@@ -104,8 +105,10 @@ class CreateCheckoutUseCase(UseCase[CreateCheckoutDto, CheckoutResultDto, UserDt
         legal_recorder: LegalAcceptanceRecorder,
         payment_texts: PaymentTexts,
         recurring_checkout: RecurringCheckout,
+        trial_captcha: TrialCaptcha,
     ) -> None:
         self._recurring_checkout = recurring_checkout
+        self._trial_captcha = trial_captcha
         self._pricer = pricer
         self._user_repository = user_repository
         self._gateway_repository = gateway_repository
@@ -122,6 +125,15 @@ class CreateCheckoutUseCase(UseCase[CreateCheckoutDto, CheckoutResultDto, UserDt
         self._event_publisher = event_publisher
         self._legal_recorder = legal_recorder
         self._payment_texts = payment_texts
+
+    async def _guard_trial_captcha(
+        self, user_id: int, plan: PlanDto, channel: PurchaseChannel, *, is_free: bool
+    ) -> None:
+        if plan.is_trial and is_free and channel is PurchaseChannel.BOT:
+            async with self._uow:
+                requirements = await self._settings_repository.get_bot_requirements()
+            if requirements.trial_captcha_enabled:
+                await self._trial_captcha.require_pass(user_id)
 
     async def _return_url(self, data: CreateCheckoutDto, order_id: int) -> Optional[str]:
         if data.channel is PurchaseChannel.BOT:
@@ -231,6 +243,7 @@ class CreateCheckoutUseCase(UseCase[CreateCheckoutDto, CheckoutResultDto, UserDt
         terms = await self._order_terms(actor.id, plan, data, user, quote)
         quote = terms.quote
         is_free = quote.final_price == 0
+        await self._guard_trial_captcha(actor.id, plan, data.channel, is_free=is_free)
 
         async with self._uow:
             # rechecked under the per-user lock, counting orders not yet

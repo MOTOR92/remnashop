@@ -1,4 +1,5 @@
 from decimal import Decimal
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
@@ -190,6 +191,7 @@ async def test_rate_change_moves_catalog_but_not_existing_order(
         ),
         FixedPaymentTexts(),
         make_recurring_checkout(plan_repository.session),
+        AsyncMock(),
     )
     result = await create_checkout(
         user,

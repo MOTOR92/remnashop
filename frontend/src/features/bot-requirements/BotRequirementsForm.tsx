@@ -1,4 +1,4 @@
-import { ClipboardCheck, Gift, Megaphone } from "lucide-react";
+import { ClipboardCheck, Gift, Megaphone, ShieldCheck } from "lucide-react";
 import { useEffect, useId, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -47,6 +47,7 @@ export function BotRequirementsForm() {
   const [channelId, setChannelId] = useState("");
   const [channelUrl, setChannelUrl] = useState("");
   const [trialChannelGuard, setTrialChannelGuard] = useState(false);
+  const [trialCaptchaEnabled, setTrialCaptchaEnabled] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const id = useId();
 
@@ -56,6 +57,7 @@ export function BotRequirementsForm() {
     setChannelId(state.data.channel_id === null ? "" : String(state.data.channel_id));
     setChannelUrl(state.data.channel_url ?? "");
     setTrialChannelGuard(state.data.trial_channel_guard);
+    setTrialCaptchaEnabled(state.data.trial_captcha_enabled);
   }, [state]);
 
   const validation = useFieldValidation<"channelId" | "channelUrl">();
@@ -91,6 +93,7 @@ export function BotRequirementsForm() {
         channel_id: parsedChannelId,
         channel_url: blankToNull(normalizedUrl),
         trial_channel_guard: trialChannelGuard,
+        trial_captcha_enabled: trialCaptchaEnabled,
       });
       setData(requirements);
       validation.reset();
@@ -113,7 +116,8 @@ export function BotRequirementsForm() {
     (channelRequired !== saved.channel_required ||
       channelId !== (saved.channel_id === null ? "" : String(saved.channel_id)) ||
       channelUrl !== (saved.channel_url ?? "") ||
-      trialChannelGuard !== saved.trial_channel_guard);
+      trialChannelGuard !== saved.trial_channel_guard ||
+      trialCaptchaEnabled !== saved.trial_captcha_enabled);
 
   return (
     <form onSubmit={(event) => void handleSubmit(event)}>
@@ -145,6 +149,13 @@ export function BotRequirementsForm() {
                 description={t("settings.botRequirements.trialChannelGuardHint")}
               >
                 <Switch checked={trialChannelGuard} onChange={setTrialChannelGuard} disabled={!channelRequired} />
+              </Row>
+              <Row
+                icon={ShieldCheck}
+                label={t("settings.botRequirements.trialCaptcha")}
+                description={t("settings.botRequirements.trialCaptchaHint")}
+              >
+                <Switch checked={trialCaptchaEnabled} onChange={setTrialCaptchaEnabled} />
               </Row>
             </SectionRows>
             <SectionFields divided>

@@ -18,6 +18,7 @@ from app.core.enums import (
     Locale,
     PlanBadge,
     PlanType,
+    PurchaseChannel,
     PurchaseType,
     SubscriptionStatus,
     UpperStrEnum,
@@ -242,6 +243,7 @@ class SubscriptionDto(BaseDto, TimestampMixin):
 class ActivateTrialDto:
     # the cabinet opened inside Telegram; the bot's own gate covers the bot
     mini_app: bool = False
+    channel: PurchaseChannel = PurchaseChannel.BOT
 
 
 @dataclass(frozen=True, kw_only=True)

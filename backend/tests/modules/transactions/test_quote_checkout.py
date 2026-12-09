@@ -1,6 +1,7 @@
 from dataclasses import replace
 from datetime import timedelta
 from decimal import Decimal
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
@@ -140,6 +141,7 @@ def checkout_use_case(
         LegalAcceptanceRecorder(legal_repository, translation_repository),
         FixedPaymentTexts(),
         make_recurring_checkout(plan_repository.session),
+        AsyncMock(),
     )
 
 

@@ -3010,6 +3010,10 @@
             ],
             "title": "Channel Url"
           },
+          "trial_captcha_enabled": {
+            "title": "Trial Captcha Enabled",
+            "type": "boolean"
+          },
           "trial_channel_guard": {
             "title": "Trial Channel Guard",
             "type": "boolean"
@@ -3019,7 +3023,8 @@
           "channel_required",
           "channel_id",
           "channel_url",
-          "trial_channel_guard"
+          "trial_channel_guard",
+          "trial_captcha_enabled"
         ],
         "title": "BotRequirementsResponse",
         "type": "object"
@@ -21503,6 +21508,17 @@
               }
             ],
             "title": "Channel Url"
+          },
+          "trial_captcha_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trial Captcha Enabled"
           },
           "trial_channel_guard": {
             "default": false,

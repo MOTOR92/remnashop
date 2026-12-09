@@ -12,6 +12,7 @@ from remnapy.enums import TrafficLimitStrategy
 
 from app.core.constants import USER_KEY
 from app.core.enums import PurchaseType
+from app.core.error_codes import ErrorCode
 from app.core.exceptions import NotFoundError, ValidationError
 from app.core.utils.telegram_text import premium_emoji_glyphs
 from app.core.utils.time import datetime_now
@@ -80,6 +81,18 @@ async def on_get_trial(
     activate_trial_subscription: FromDishka[ActivateTrialSubscriptionUseCase],
     i18n: FromDishka[TranslatorHub],
 ) -> None:
+    await activate_menu_trial(
+        callback, dialog_manager, get_available_trial, activate_trial_subscription, i18n
+    )
+
+
+async def activate_menu_trial(
+    callback: CallbackQuery,
+    dialog_manager: DialogManager,
+    get_available_trial: GetAvailableTrialUseCase,
+    activate_trial_subscription: ActivateTrialSubscriptionUseCase,
+    i18n: TranslatorHub,
+) -> None:
     user: UserDto = dialog_manager.middleware_data[USER_KEY]
     runner = get_translator(i18n, user)
     result = await get_available_trial(user)
@@ -98,7 +111,15 @@ async def on_get_trial(
 
     try:
         subscription = await activate_trial_subscription(user, ActivateTrialDto())
-    except (NotFoundError, ValidationError):
+    except ValidationError as error:
+        if error.code == ErrorCode.CAPTCHA_FAILED:
+            await callback.answer()
+            await dialog_manager.start(MainMenu.CAPTCHA)
+            return
+        logger.exception(f"{user.log} Trial activation failed")
+        await answer_notice(callback, runner.get("ntf-common.trial-unavailable"))
+        return
+    except NotFoundError:
         logger.exception(f"{user.log} Trial activation failed")
         await answer_notice(callback, runner.get("ntf-common.trial-unavailable"))
         return

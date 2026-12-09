@@ -156,3 +156,15 @@ async def test_is_bot_channel_admin(
     assert await telegram_status.is_bot_channel_admin("123:abc", None, -100) is expected
     [call] = session.called("getChatMember")
     assert (call["chat_id"], call["user_id"]) == (-100, 123)
+
+
+async def test_trial_captcha_setting_independent_and_preserved(
+    use_case: UpdateBotRequirementsUseCase,
+) -> None:
+    enabled = await use_case(_OWNER, _requirements(trial_captcha_enabled=True))
+    assert enabled.trial_captcha_enabled is True
+    assert enabled.channel_required is False
+    unchanged = await use_case(_OWNER, _requirements())
+    assert unchanged.trial_captcha_enabled is True
+    disabled = await use_case(_OWNER, _requirements(trial_captcha_enabled=False))
+    assert disabled.trial_captcha_enabled is False

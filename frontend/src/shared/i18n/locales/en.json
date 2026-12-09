@@ -2014,6 +2014,8 @@
       "channelUrl": "Channel link",
       "trialChannelGuard": "Pause trials on unsubscribe",
       "trialChannelGuardHint": "Leaving the channel pauses the customer’s trial, coming back resumes it",
+      "trialCaptcha": "CAPTCHA before free trials",
+      "trialCaptchaHint": "Verify customers before activating a free trial in the Telegram bot",
       "channelUrlInvalid": "A t.me, telegram.me or telegram.dog link.",
       "channelIdInvalid": "Digits only, a minus in front allowed.",
       "channelHint": "The bot serves customers only while they’re subscribed to the channel",
