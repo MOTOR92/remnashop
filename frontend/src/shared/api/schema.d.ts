@@ -1902,6 +1902,11 @@ export interface components {
             /** @default NO_RESET */
             traffic_limit_strategy?: components["schemas"]["TrafficLimitStrategy"];
             /**
+             * Traffic Reset By Core
+             * @default false
+             */
+            traffic_reset_by_core?: boolean;
+            /**
              * Translations
              * @default []
              */
@@ -3684,6 +3689,11 @@ export interface components {
             is_unlimited: boolean;
             /** Link Reset At */
             link_reset_at: string | null;
+            /**
+             * Managed Traffic Cycle
+             * @default false
+             */
+            managed_traffic_cycle: boolean;
             /** Paused By Channel Leave */
             paused_by_channel_leave: boolean;
             /** Plan Device Limit */
@@ -3701,6 +3711,8 @@ export interface components {
             plan_traffic_limit_strategy: components["schemas"]["TrafficLimitStrategy"];
             status: components["schemas"]["SubscriptionStatus"];
             traffic_limit_strategy: components["schemas"]["TrafficLimitStrategy"];
+            /** Traffic Reset At */
+            traffic_reset_at: string | null;
             /** Url */
             url: string;
             /** Used Traffic */
@@ -4205,6 +4217,11 @@ export interface components {
             /** Traffic Limit */
             traffic_limit: number;
             traffic_limit_strategy: components["schemas"]["TrafficLimitStrategy"];
+            /**
+             * Traffic Reset By Core
+             * @default false
+             */
+            traffic_reset_by_core: boolean;
             /** Translations */
             translations: components["schemas"]["PlanTranslationResponse"][];
             type: components["schemas"]["PlanType"];
@@ -4242,6 +4259,11 @@ export interface components {
             /** Traffic Limit */
             traffic_limit: number;
             traffic_limit_strategy: components["schemas"]["TrafficLimitStrategy"];
+            /**
+             * Traffic Reset By Core
+             * @default false
+             */
+            traffic_reset_by_core: boolean;
         };
         /** PlanSquadsRequest */
         PlanSquadsRequest: {
@@ -5868,6 +5890,11 @@ export interface components {
             is_unlimited: boolean;
             /** Link Reset At */
             link_reset_at: string | null;
+            /**
+             * Managed Traffic Cycle
+             * @default false
+             */
+            managed_traffic_cycle: boolean;
             /** Online At */
             online_at: string | null;
             plan_snapshot: components["schemas"]["PlanSnapshotResponse"];
@@ -5883,6 +5910,8 @@ export interface components {
             /** Traffic Limit */
             traffic_limit: number;
             traffic_limit_strategy: components["schemas"]["TrafficLimitStrategy"];
+            /** Traffic Reset At */
+            traffic_reset_at: string | null;
             /** Url */
             url: string;
             /** Used Traffic */
@@ -5929,6 +5958,11 @@ export interface components {
             is_unlimited: boolean;
             /** Link Reset At */
             link_reset_at: string | null;
+            /**
+             * Managed Traffic Cycle
+             * @default false
+             */
+            managed_traffic_cycle: boolean;
             plan_snapshot: components["schemas"]["PlanSnapshotResponse"];
             /** Remnawave User Id */
             remnawave_user_id: number;
@@ -5938,6 +5972,8 @@ export interface components {
             /** Traffic Limit */
             traffic_limit: number;
             traffic_limit_strategy: components["schemas"]["TrafficLimitStrategy"];
+            /** Traffic Reset At */
+            traffic_reset_at: string | null;
             /** Url */
             url: string;
             /** User Id */
@@ -6021,6 +6057,11 @@ export interface components {
             is_unlimited: boolean;
             /** Link Reset At */
             link_reset_at: string | null;
+            /**
+             * Managed Traffic Cycle
+             * @default false
+             */
+            managed_traffic_cycle: boolean;
             plan_snapshot: components["schemas"]["PlanSnapshotResponse"];
             /** Remnawave User Id */
             remnawave_user_id: number;
@@ -6030,6 +6071,8 @@ export interface components {
             /** Traffic Limit */
             traffic_limit: number;
             traffic_limit_strategy: components["schemas"]["TrafficLimitStrategy"];
+            /** Traffic Reset At */
+            traffic_reset_at: string | null;
             /** Url */
             url: string;
             /** User Id */
@@ -6763,6 +6806,8 @@ export interface components {
             /** Traffic Limit */
             traffic_limit?: number | null;
             traffic_limit_strategy?: components["schemas"]["TrafficLimitStrategy"] | null;
+            /** Traffic Reset By Core */
+            traffic_reset_by_core?: boolean | null;
             /** Translations */
             translations?: components["schemas"]["PlanTranslationRequest"][] | null;
             type?: components["schemas"]["PlanType"] | null;

@@ -6002,6 +6002,11 @@
             "$ref": "#/components/schemas/TrafficLimitStrategy",
             "default": "NO_RESET"
           },
+          "traffic_reset_by_core": {
+            "default": false,
+            "title": "Traffic Reset By Core",
+            "type": "boolean"
+          },
           "translations": {
             "default": [],
             "items": {
@@ -11985,6 +11990,11 @@
             ],
             "title": "Link Reset At"
           },
+          "managed_traffic_cycle": {
+            "default": false,
+            "title": "Managed Traffic Cycle",
+            "type": "boolean"
+          },
           "paused_by_channel_leave": {
             "title": "Paused By Channel Leave",
             "type": "boolean"
@@ -12036,6 +12046,18 @@
           "traffic_limit_strategy": {
             "$ref": "#/components/schemas/TrafficLimitStrategy"
           },
+          "traffic_reset_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Traffic Reset At"
+          },
           "url": {
             "title": "Url",
             "type": "string"
@@ -12058,6 +12080,8 @@
           "is_trial",
           "expire_at",
           "grace_until",
+          "managed_traffic_cycle",
+          "traffic_reset_at",
           "is_unlimited",
           "url",
           "effective_traffic_limit",
@@ -13729,6 +13753,11 @@
           "traffic_limit_strategy": {
             "$ref": "#/components/schemas/TrafficLimitStrategy"
           },
+          "traffic_reset_by_core": {
+            "default": false,
+            "title": "Traffic Reset By Core",
+            "type": "boolean"
+          },
           "translations": {
             "items": {
               "$ref": "#/components/schemas/PlanTranslationResponse"
@@ -13752,6 +13781,7 @@
           "type",
           "availability",
           "traffic_limit_strategy",
+          "traffic_reset_by_core",
           "traffic_limit",
           "device_limit",
           "allowed_telegram_ids",
@@ -13876,6 +13906,11 @@
           },
           "traffic_limit_strategy": {
             "$ref": "#/components/schemas/TrafficLimitStrategy"
+          },
+          "traffic_reset_by_core": {
+            "default": false,
+            "title": "Traffic Reset By Core",
+            "type": "boolean"
           }
         },
         "required": [
@@ -13888,6 +13923,7 @@
           "traffic_limit",
           "device_limit",
           "traffic_limit_strategy",
+          "traffic_reset_by_core",
           "is_trial",
           "internal_squads",
           "external_squad",
@@ -19167,6 +19203,11 @@
             ],
             "title": "Link Reset At"
           },
+          "managed_traffic_cycle": {
+            "default": false,
+            "title": "Managed Traffic Cycle",
+            "type": "boolean"
+          },
           "online_at": {
             "anyOf": [
               {
@@ -19230,6 +19271,18 @@
           "traffic_limit_strategy": {
             "$ref": "#/components/schemas/TrafficLimitStrategy"
           },
+          "traffic_reset_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Traffic Reset At"
+          },
           "url": {
             "title": "Url",
             "type": "string"
@@ -19266,6 +19319,8 @@
           "external_squad",
           "expire_at",
           "grace_until",
+          "managed_traffic_cycle",
+          "traffic_reset_at",
           "expiry_disabled_at",
           "is_unlimited",
           "created_at",
@@ -19427,6 +19482,11 @@
             ],
             "title": "Link Reset At"
           },
+          "managed_traffic_cycle": {
+            "default": false,
+            "title": "Managed Traffic Cycle",
+            "type": "boolean"
+          },
           "plan_snapshot": {
             "$ref": "#/components/schemas/PlanSnapshotResponse"
           },
@@ -19454,6 +19514,18 @@
           },
           "traffic_limit_strategy": {
             "$ref": "#/components/schemas/TrafficLimitStrategy"
+          },
+          "traffic_reset_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Traffic Reset At"
           },
           "url": {
             "title": "Url",
@@ -19491,6 +19563,8 @@
           "external_squad",
           "expire_at",
           "grace_until",
+          "managed_traffic_cycle",
+          "traffic_reset_at",
           "expiry_disabled_at",
           "is_unlimited",
           "created_at",
@@ -19751,6 +19825,11 @@
             ],
             "title": "Link Reset At"
           },
+          "managed_traffic_cycle": {
+            "default": false,
+            "title": "Managed Traffic Cycle",
+            "type": "boolean"
+          },
           "plan_snapshot": {
             "$ref": "#/components/schemas/PlanSnapshotResponse"
           },
@@ -19779,6 +19858,18 @@
           "traffic_limit_strategy": {
             "$ref": "#/components/schemas/TrafficLimitStrategy"
           },
+          "traffic_reset_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Traffic Reset At"
+          },
           "url": {
             "title": "Url",
             "type": "string"
@@ -19804,6 +19895,8 @@
           "external_squad",
           "expire_at",
           "grace_until",
+          "managed_traffic_cycle",
+          "traffic_reset_at",
           "expiry_disabled_at",
           "is_unlimited",
           "created_at",
@@ -22835,6 +22928,17 @@
                 "type": "null"
               }
             ]
+          },
+          "traffic_reset_by_core": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Traffic Reset By Core"
           },
           "translations": {
             "anyOf": [

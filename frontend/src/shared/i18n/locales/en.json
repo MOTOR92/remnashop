@@ -3870,13 +3870,16 @@
         "BOTH": "Both",
         "UNLIMITED": "Unlimited"
       },
+      "coreResetHint": "Core resets traffic every 30 days from activation. Early renewal extends the term without changing usage or the reset date. Editing the plan does not automatically transfer existing subscriptions to another reset owner.",
+      "coreResetFiniteOnly": "Core reset requires a non-trial plan with finite traffic and finite durations.",
       "strategyLabel": "Reset strategy",
       "strategy": {
         "NO_RESET": "No reset",
         "DAY": "Daily",
         "WEEK": "Weekly",
         "MONTH": "Monthly",
-        "MONTH_ROLLING": "Monthly (rolling)"
+        "MONTH_ROLLING": "Monthly (rolling)",
+        "MONTH_CORE": "Monthly (Core)"
       },
       "isTrialLabel": "Trial plan",
       "trialDurationHint": "A trial plan has one duration. Price 0 makes it a free trial activated by a button; a higher price sells it once per customer.",
@@ -4275,13 +4278,18 @@
       "trafficHint": "0 = unlimited",
       "deviceLabel": "Device limit",
       "deviceHint": "0 = unlimited",
+      "managedTrafficHint": "At least 1 GB with Core-managed resets.",
+      "managedStrategyHint": "Core owns traffic resets. The issued subscription's reset strategy is fixed.",
       "strategyLabel": "Reset strategy",
       "strategy": {
         "NO_RESET": "No reset",
         "DAY": "Daily",
         "WEEK": "Weekly",
         "MONTH": "Monthly",
-        "MONTH_ROLLING": "Monthly (rolling)"
+        "MONTH_ROLLING": "Monthly (rolling)",
+        "MONTH_CORE": "Monthly (Core)",
+        "DAY_CORE": "Daily (Core)",
+        "WEEK_CORE": "Weekly (Core)"
       },
       "saved": "Subscription updated.",
       "error": "Failed to update the subscription.",
@@ -4296,6 +4304,8 @@
       "addonsHint": "Add-ons on top: +{{value}}"
     },
     "details": {
+      "nextTrafficReset": "Next traffic reset",
+      "noTrafficResetScheduled": "Not scheduled",
       "paidTotal": "Paid",
       "subscription": "Subscription",
       "trafficUsed": "{{value}} used",

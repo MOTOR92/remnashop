@@ -35,6 +35,7 @@ frg-menu-subscription =
 
             <i>{ $is_trial ->
                 [0] { $traffic_strategy ->
+                    [MANAGED] Traffic is restored at the next paid period. Early renewal does not reset traffic.
                     [NO_RESET] Renew your subscription to reset the traffic and keep using the service!
                    *[RESET] Traffic is restored at the start of the next period. You can also renew your subscription to reset it now.
                 }
@@ -376,6 +377,10 @@ ntf-common =
                 [none] Renew your subscription to reset the traffic and keep using the service!
                *[other] It will be restored in { $reset_in }. You can also renew your subscription to reset it now.
             }
+        }
+        [LIMITED_MANAGED] { $reset_in ->
+            [none] Traffic is restored at the next paid period. Early renewal does not reset traffic.
+           *[other] It will be restored in { $reset_in }. Early renewal does not reset traffic.
         }
         [EXPIRED] { $is_trial ->
             [1] Your free trial has ended. Get a subscription to keep using the service.

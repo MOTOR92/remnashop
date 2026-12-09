@@ -222,13 +222,17 @@ ntf-customer-subscription-traffic-limited = You've used up your traffic. { $is_t
         }
        *[no] { $reset_at ->
             [none] { $traffic_strategy ->
+            [MANAGED] Traffic is restored at the next paid period. Early renewal does not reset traffic.
             [DAY] It comes back tomorrow, or renew your subscription to reset it now.
             [WEEK] It comes back at the start of next week, or renew your subscription to reset it now.
             [MONTH] It comes back at the start of next month, or renew your subscription to reset it now.
             [MONTH_ROLLING] It comes back on your monthly reset day, or renew your subscription to reset it now.
            *[NO_RESET] Renew your subscription to reset your traffic and keep using the service.
             }
-           *[other] It comes back on { $reset_at }, or renew your subscription to reset it now.
+           *[other] { $traffic_strategy ->
+            [MANAGED] It comes back on { $reset_at }. Early renewal does not reset traffic.
+           *[native] It comes back on { $reset_at }, or renew your subscription to reset it now.
+            }
         }
     }
     .title = Traffic used up — the VPN isn't working

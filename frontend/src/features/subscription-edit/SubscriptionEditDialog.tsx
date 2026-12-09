@@ -44,6 +44,7 @@ import {
   deleteAllSubscriptionDevices,
   deleteSubscription,
   getSubscription,
+  resetStrategyKey,
   listSubscriptionDevices,
   EXPIRING_SOON_DAYS,
   updateSubscription,
@@ -395,8 +396,18 @@ function SubscriptionParamsView({ subscription }: { subscription: SubscriptionLi
         <SubscriptionField
           icon={RefreshCw}
           label={t("subscriptions.edit.strategyLabel")}
-          value={t(`subscriptions.edit.strategy.${subscription.traffic_limit_strategy}`)}
+          value={t(`subscriptions.edit.strategy.${resetStrategyKey(subscription.traffic_limit_strategy, Boolean(subscription.managed_traffic_cycle))}`)}
         />
+        {subscription.managed_traffic_cycle && (
+          <>
+            <SubscriptionField
+              icon={CalendarDays}
+              label={t("subscriptions.details.nextTrafficReset")}
+              value={dateTime(subscription.traffic_reset_at ?? null) ?? t("subscriptions.details.noTrafficResetScheduled")}
+              mono={Boolean(subscription.traffic_reset_at)}
+            />
+          </>
+        )}
         <SubscriptionField icon={Tag} label={t("subscriptions.edit.tagLabel")} value={subscription.tag} />
         {subscription.addon_entitlements.length > 0 && (
           <SubscriptionField
@@ -617,7 +628,7 @@ function SubscriptionParamsForm({
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
 
-    const parsedTrafficGb = parseRequiredInt(trafficGb, 0);
+    const parsedTrafficGb = parseRequiredInt(trafficGb, subscription.managed_traffic_cycle ? 1 : 0);
     const parsedDeviceLimit = parseRequiredInt(deviceLimit, 0);
     const parsedExpireAt = new Date(expireAt);
     if (parsedTrafficGb === undefined || parsedDeviceLimit === undefined || Number.isNaN(parsedExpireAt.getTime())) {
@@ -663,12 +674,12 @@ function SubscriptionParamsForm({
       <div className={`${GLASS_DIALOG_BODY_CLASS} flex flex-col gap-3`}>
         <div className={GLASS_DIALOG_CARD_CLASS}>
           <div className="grid grid-cols-2 gap-3">
-            <Field label={t("subscriptions.edit.trafficLabel")} htmlFor="sub-edit-traffic" hint={withAddons(t("subscriptions.edit.trafficHint"), addonTraffic && `${addonTraffic} GB`)}>
+            <Field label={t("subscriptions.edit.trafficLabel")} htmlFor="sub-edit-traffic" hint={withAddons(t(subscription.managed_traffic_cycle ? "subscriptions.edit.managedTrafficHint" : "subscriptions.edit.trafficHint"), addonTraffic && `${addonTraffic} GB`)}>
               <Input
                 id="sub-edit-traffic"
                 type="number"
                 onKeyDown={blockNonIntegerKeys}
-                min={0}
+                min={subscription.managed_traffic_cycle ? 1 : 0}
                 step="1"
                 value={trafficGb}
                 onChange={(event) => setTrafficGb(event.target.value)}
@@ -686,16 +697,21 @@ function SubscriptionParamsForm({
               />
             </Field>
           </div>
-          <Field label={t("subscriptions.edit.strategyLabel")} htmlFor="sub-edit-strategy">
+          <Field
+            label={t("subscriptions.edit.strategyLabel")}
+            htmlFor="sub-edit-strategy"
+            hint={subscription.managed_traffic_cycle ? t("subscriptions.edit.managedStrategyHint") : undefined}
+          >
             <SelectDropdown
               variant="well"
               size="compact"
               id="sub-edit-strategy"
+              disabled={Boolean(subscription.managed_traffic_cycle)}
               value={strategy}
               onChange={(value) => setStrategy(value as TrafficLimitStrategy)}
               icon={Filter}
               placeholder={t(`subscriptions.edit.strategy.${strategy}`)}
-              options={TRAFFIC_LIMIT_STRATEGIES.map((value) => ({ value, label: t(`subscriptions.edit.strategy.${value}`) }))}
+              options={TRAFFIC_LIMIT_STRATEGIES.map((value) => ({ value, label: t(`subscriptions.edit.strategy.${resetStrategyKey(value, Boolean(subscription.managed_traffic_cycle && value === strategy))}`) }))}
             />
           </Field>
         </div>

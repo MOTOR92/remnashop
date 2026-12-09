@@ -133,10 +133,15 @@ async def on_show_connect_problem(
         await dialog_manager.show()
         return
     runner = get_translator(i18n, user)
-    anchor = None
-    if subscription.traffic_limit_strategy is TrafficLimitStrategy.MONTH_ROLLING:
-        anchor = await get_traffic_reset_anchor(user, subscription.id)
-    reset = next_traffic_reset(subscription.traffic_limit_strategy, anchor, datetime_now())
+    if subscription.managed_traffic_cycle:
+        reset = subscription.traffic_reset_at
+        if problem == "LIMITED":
+            problem = "LIMITED_MANAGED"
+    else:
+        anchor = None
+        if subscription.traffic_limit_strategy is TrafficLimitStrategy.MONTH_ROLLING:
+            anchor = await get_traffic_reset_anchor(user, subscription.id)
+        reset = next_traffic_reset(subscription.traffic_limit_strategy, anchor, datetime_now())
     text = runner.get(
         "ntf-common.connect-not-available",
         status=problem,

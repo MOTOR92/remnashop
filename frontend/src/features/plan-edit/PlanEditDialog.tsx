@@ -74,6 +74,8 @@ const PLAN_TYPE_ICON: Record<PlanType, ComponentType<{ className?: string }>> = 
   UNLIMITED: InfinityIcon,
 };
 const DURATION_PRESETS = [7, 30, 60, 90, 365];
+const PLAN_RESET_STRATEGIES = [...TRAFFIC_LIMIT_STRATEGIES, "MONTH_CORE"] as const;
+type PlanResetStrategy = TrafficLimitStrategy | "MONTH_CORE";
 
 // the tab that edits the plan's own name, shown in any language without a translation
 const BASE_LOCALE = "";
@@ -197,7 +199,9 @@ function PlanEditDialogBody({
   const [tag, setTag] = useState(plan?.tag ?? "");
   const [badge, setBadge] = useState<PlanBadge | "">(plan?.badge ?? "");
   const [type, setType] = useState<PlanType>(plan?.type ?? "BOTH");
-  const [strategy, setStrategy] = useState<TrafficLimitStrategy>(plan?.traffic_limit_strategy ?? "NO_RESET");
+  const [strategy, setStrategy] = useState<PlanResetStrategy>(
+    plan?.traffic_reset_by_core ? "MONTH_CORE" : (plan?.traffic_limit_strategy ?? "NO_RESET"),
+  );
   // 0 (unlimited) is the type's to say: a limited type starts from an empty field
   const [trafficLimit, setTrafficLimit] = useState(plan?.traffic_limit ? String(plan.traffic_limit) : "");
   const [deviceLimit, setDeviceLimit] = useState(plan?.device_limit ? String(plan.device_limit) : "");
@@ -253,6 +257,7 @@ function PlanEditDialogBody({
   const handleTrialChange = (checked: boolean) => {
     setIsTrial(checked);
     if (checked) {
+      if (strategy === "MONTH_CORE") setStrategy("MONTH_ROLLING");
       setDurations((rows) => rows.slice(0, 1));
       setBadge("");
       if (access.availability === "EXISTING") setAccess({ ...access, availability: "ALL" });
@@ -284,6 +289,11 @@ function PlanEditDialogBody({
       return;
     }
 
+    if (strategy === "MONTH_CORE" && (isTrial || !hasTraffic || parsedDurations.some((row) => row.parsedDays === 0))) {
+      toast.error(t("plans.edit.coreResetFiniteOnly"));
+      return;
+    }
+
     const durationsPayload = parsedDurations.map((row, index) => ({
       days: row.parsedDays!,
       order_index: index,
@@ -297,7 +307,8 @@ function PlanEditDialogBody({
       badge: isTrial ? null : badge || null,
       ...icon,
       type,
-      traffic_limit_strategy: strategy,
+      traffic_limit_strategy: strategy === "MONTH_CORE" ? "MONTH_ROLLING" as const : strategy,
+      traffic_reset_by_core: strategy === "MONTH_CORE",
       traffic_limit: parsedTrafficLimit,
       device_limit: parsedDeviceLimit,
       is_trial: isTrial,
@@ -441,7 +452,10 @@ function PlanEditDialogBody({
                     <Pressable
                       key={value}
                       type="button"
-                      onClick={() => setType(value)}
+                      onClick={() => {
+                        setType(value);
+                        if (strategy === "MONTH_CORE" && value !== "TRAFFIC" && value !== "BOTH") setStrategy("NO_RESET");
+                      }}
                       className={`flex flex-col items-start gap-2 rounded-[10px] border p-3 text-left transition-colors ${
                         isSelected
                           ? "border-primary/35 bg-primary/15 text-primary"
@@ -481,15 +495,16 @@ function PlanEditDialogBody({
             )}
 
             {hasTraffic && (
-              <Field label={t("plans.edit.strategyLabel")}>
+              <Field label={t("plans.edit.strategyLabel")} hint={strategy === "MONTH_CORE" ? t("plans.edit.coreResetHint") : undefined}>
                 <div className="flex flex-wrap gap-1.5">
-                  {TRAFFIC_LIMIT_STRATEGIES.map((value) => (
+                  {PLAN_RESET_STRATEGIES.map((value) => (
                     <ChoiceChip
                       // 36px, the fields' height above
                       className="h-9"
                       key={value}
                       onClick={() => setStrategy(value)}
                       active={strategy === value}
+                      disabled={value === "MONTH_CORE" && isTrial}
                     >
                       {t(`plans.edit.strategy.${value}`)}
                     </ChoiceChip>

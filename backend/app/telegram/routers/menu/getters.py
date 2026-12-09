@@ -116,7 +116,9 @@ def subscription_menu_values(
         "frg-menu-subscription",
         status=subscription.customer_status.value,
         is_trial=int(subscription.is_trial),
-        traffic_strategy="RESET" if resets else "NO_RESET",
+        traffic_strategy=(
+            "MANAGED" if subscription.managed_traffic_cycle else ("RESET" if resets else "NO_RESET")
+        ),
         trial_available=int(trial_available),
         traffic_limit=values["subscription_traffic_limit"],
         device_limit=values["subscription_device_limit"],

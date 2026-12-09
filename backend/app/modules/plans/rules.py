@@ -1,6 +1,8 @@
 from dataclasses import fields, replace
 from typing import Any, Optional
 
+from remnapy.enums import TrafficLimitStrategy
+
 from app.core.enums import PlanAvailability, PlanBadge, PlanType
 from app.core.error_codes import ErrorCode
 from app.core.exceptions import ValidationError
@@ -82,6 +84,26 @@ def _check_parts(parts: PlanPartsDto, *, is_active: bool, is_trial: bool) -> Non
         check_allowed_list(access.availability, access.allowed_telegram_ids, access.allowed_emails)
 
 
+def check_core_reset_strategy(
+    *,
+    enabled: bool,
+    strategy: TrafficLimitStrategy,
+    traffic_limit: int,
+    is_trial: bool,
+    duration_days: list[int],
+) -> None:
+    if enabled and (
+        strategy is not TrafficLimitStrategy.MONTH_ROLLING
+        or traffic_limit <= 0
+        or is_trial
+        or any(days <= 0 for days in duration_days)
+    ):
+        raise ValidationError(
+            "Core monthly reset requires a finite non-trial plan with traffic and finite durations",
+            code=ErrorCode.PLAN_NOT_AVAILABLE,
+        )
+
+
 def normalize_new_plan(data: CreatePlanDto) -> CreatePlanDto:
     check_trial_badge(data.is_trial, data.badge)
     _check_parts(data.parts, is_active=False, is_trial=data.is_trial)
@@ -89,6 +111,13 @@ def normalize_new_plan(data: CreatePlanDto) -> CreatePlanDto:
         check_trial_availability(data.parts.access.availability)
     traffic_limit, device_limit = zero_irrelevant_limits(
         data.type, data.traffic_limit, data.device_limit
+    )
+    check_core_reset_strategy(
+        enabled=data.traffic_reset_by_core,
+        strategy=data.traffic_limit_strategy,
+        traffic_limit=traffic_limit,
+        is_trial=data.is_trial,
+        duration_days=[item.days for item in (data.parts.durations or [])],
     )
     return replace(data, traffic_limit=traffic_limit, device_limit=device_limit)
 
@@ -119,6 +148,15 @@ def normalize_update(plan: PlanDto, data: UpdatePlanDto) -> UpdatePlanDto:
     check_trial_badge(after.is_trial, after.badge)
     traffic_limit, device_limit = zero_irrelevant_limits(
         after.type, after.traffic_limit, after.device_limit
+    )
+    check_core_reset_strategy(
+        enabled=after.traffic_reset_by_core,
+        strategy=after.traffic_limit_strategy,
+        traffic_limit=traffic_limit,
+        is_trial=after.is_trial,
+        duration_days=[
+            item.days for item in (after.durations if parts.durations is None else parts.durations)
+        ],
     )
     if after.is_active:
         if not after.internal_squads:

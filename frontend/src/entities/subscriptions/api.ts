@@ -10,6 +10,13 @@ export type TrafficLimitStrategy = ApiSchema<"TrafficLimitStrategy">;
 
 export const TRAFFIC_LIMIT_STRATEGIES = allValues<TrafficLimitStrategy>()(["NO_RESET", "DAY", "WEEK", "MONTH", "MONTH_ROLLING"]);
 
+export function resetStrategyKey(strategy: TrafficLimitStrategy, managed: boolean): TrafficLimitStrategy | "DAY_CORE" | "WEEK_CORE" | "MONTH_CORE" {
+  if (!managed) return strategy;
+  if (strategy === "DAY") return "DAY_CORE";
+  if (strategy === "WEEK") return "WEEK_CORE";
+  return "MONTH_CORE";
+}
+
 /** a stretch of the term and what was paid for it; a plan change credits what's left of each */
 export type CreditSegment = ApiSchema<"CreditSegmentResponse">;
 

@@ -510,9 +510,19 @@ class NotifyCustomerUseCase(UseCase[NotifyCustomerDto, None]):
         # stored with the feed row, the bell renders it again later
         args = {**data.args, "is_trial": "yes" if subscription and subscription.is_trial else "no"}
         if data.event_type == SubscriptionTrafficLimitedEvent.__name__ and subscription:
-            args["traffic_strategy"] = subscription.traffic_limit_strategy.value
-            reset = next_traffic_reset(
-                subscription.traffic_limit_strategy, subscription.panel_created_at, datetime_now()
+            args["traffic_strategy"] = (
+                "MANAGED"
+                if subscription.managed_traffic_cycle
+                else subscription.traffic_limit_strategy.value
+            )
+            reset = (
+                subscription.traffic_reset_at
+                if subscription.managed_traffic_cycle
+                else next_traffic_reset(
+                    subscription.traffic_limit_strategy,
+                    subscription.panel_created_at,
+                    datetime_now(),
+                )
             )
             args["reset_at"] = reset.isoformat() if reset is not None else "none"
         if data.event_type == SubscriptionExpiryDisableWarningEvent.__name__ and (
@@ -529,8 +539,12 @@ class NotifyCustomerUseCase(UseCase[NotifyCustomerDto, None]):
 
     async def _traffic_threshold_args(self, subscription: SubscriptionDto) -> dict[str, str]:
         anchor = subscription.panel_created_at
-        reset = next_traffic_reset(subscription.traffic_limit_strategy, anchor, datetime_now())
-        # paid renewals reset the traffic: worth suggesting only where renewing is open
+        reset = (
+            subscription.traffic_reset_at
+            if subscription.managed_traffic_cycle
+            else next_traffic_reset(subscription.traffic_limit_strategy, anchor, datetime_now())
+        )
+        # Native renewals reset traffic; a managed renewal only extends the paid term.
         plan = None
         if not subscription.is_trial and not subscription.is_unlimited:
             async with self._uow:
@@ -540,7 +554,9 @@ class NotifyCustomerUseCase(UseCase[NotifyCustomerDto, None]):
                     plan = None
         return {
             "reset_date": reset.isoformat() if reset is not None else "none",
-            "can_renew": "yes" if can_renew(subscription, plan) else "no",
+            "can_renew": "yes"
+            if (not subscription.managed_traffic_cycle and can_renew(subscription, plan))
+            else "no",
         }
 
     async def _find_subscription(self, subscription_id: int) -> Optional[SubscriptionDto]:

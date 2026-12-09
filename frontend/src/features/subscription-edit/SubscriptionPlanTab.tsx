@@ -1,7 +1,7 @@
 import { CalendarDays, Coins, Gauge, Gift, Globe, Hash, Network, Package, RefreshCw, Smartphone, Tag, Type, Wallet } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
-import { formatLimit, formatTraffic, getSubscription } from "@entities/subscriptions/api";
+import { formatLimit, formatTraffic, getSubscription, resetStrategyKey } from "@entities/subscriptions/api";
 import type { CreditSegment, SubscriptionListItem } from "@entities/subscriptions/api";
 import { usePermissions } from "@entities/user/use-current-user";
 import { SubscriptionField } from "@features/subscription-edit/SubscriptionField";
@@ -60,7 +60,7 @@ export function SubscriptionPlanTab({ subscription }: SubscriptionPlanTabProps) 
         <SubscriptionField
           icon={RefreshCw}
           label={t("subscriptions.edit.strategyLabel")}
-          value={t(`subscriptions.edit.strategy.${snapshot.traffic_limit_strategy}`)}
+          value={t(`subscriptions.edit.strategy.${resetStrategyKey(snapshot.traffic_limit_strategy, Boolean(snapshot.traffic_reset_by_core || subscription.managed_traffic_cycle))}`)}
         />
         <SubscriptionField icon={Tag} label={t("subscriptions.edit.tagLabel")} value={snapshot.tag} />
         <SubscriptionField

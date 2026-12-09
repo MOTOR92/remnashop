@@ -19,6 +19,7 @@ class PlanSnapshotResponse(ResponseModel):
     traffic_limit: int
     device_limit: int
     traffic_limit_strategy: TrafficLimitStrategy
+    traffic_reset_by_core: bool = False
     is_trial: bool
     internal_squads: list[UUID]
     external_squad: Optional[UUID] = None

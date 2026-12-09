@@ -114,6 +114,50 @@ async def test_owner_can_create_and_list_plan(
     assert len(list_response.json()["items"]) == 1
 
 
+async def test_owner_selects_core_monthly_reset_in_plan(
+    client: httpx.AsyncClient,
+    user_repository: UserRepository,
+    session_repository: SessionRepository,
+    uow: UnitOfWork,
+    config: AppConfig,
+) -> None:
+    token = await _token_for(Role.OWNER, user_repository, session_repository, uow, config)
+    headers = {"Authorization": f"Bearer {token}"}
+    response = await client.post(
+        f"{API_V1}/plans",
+        headers=headers,
+        json={
+            "name": "Monthly Core",
+            "type": "BOTH",
+            "traffic_limit": 100,
+            "device_limit": 3,
+            "traffic_limit_strategy": "MONTH_ROLLING",
+            "traffic_reset_by_core": True,
+        },
+    )
+    assert response.status_code == 201
+    created = response.json()
+    assert created["traffic_reset_by_core"] is True
+    assert created["traffic_limit_strategy"] == "MONTH_ROLLING"
+    plan_id = created["id"]
+    saved = await client.get(f"{API_V1}/plans/{plan_id}", headers=headers)
+    assert saved.status_code == 200 and saved.json()["traffic_reset_by_core"] is True
+    invalid = await client.patch(
+        f"{API_V1}/plans/{plan_id}",
+        headers=headers,
+        json={"traffic_limit_strategy": "DAY"},
+    )
+    assert invalid.status_code == 400
+    native = await client.patch(
+        f"{API_V1}/plans/{plan_id}",
+        headers=headers,
+        json={"traffic_reset_by_core": False, "traffic_limit_strategy": "MONTH"},
+    )
+    assert native.status_code == 200
+    assert native.json()["traffic_reset_by_core"] is False
+    assert native.json()["traffic_limit_strategy"] == "MONTH"
+
+
 async def test_catalog_excludes_inactive_plan_for_regular_user(
     client: httpx.AsyncClient,
     user_repository: UserRepository,

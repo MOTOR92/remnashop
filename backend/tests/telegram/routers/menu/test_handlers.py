@@ -94,6 +94,8 @@ def _subscription(
         customer_status=status,
         is_trial=is_trial,
         traffic_limit_strategy=strategy,
+        managed_traffic_cycle=False,
+        traffic_reset_at=None,
         created_at=_NOW,
     )
 

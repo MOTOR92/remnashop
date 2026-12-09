@@ -54,6 +54,8 @@ class SubscriptionResponse(ResponseModel):
     external_squad: Optional[UUID] = None
     expire_at: datetime
     grace_until: Optional[datetime] = None
+    managed_traffic_cycle: bool = False
+    traffic_reset_at: Optional[datetime] = None
     # set while DISABLED by the expiry rule rather than by an admin
     expiry_disabled_at: Optional[datetime] = None
     is_unlimited: bool
@@ -224,6 +226,8 @@ class OwnSubscriptionResponse(ResponseModel):
     is_trial: bool
     expire_at: datetime
     grace_until: Optional[datetime] = None
+    managed_traffic_cycle: bool = False
+    traffic_reset_at: Optional[datetime] = None
     is_unlimited: bool
     url: str
     effective_traffic_limit: int
@@ -259,6 +263,8 @@ class OwnSubscriptionResponse(ResponseModel):
                 **subscription.model_dump(),
                 # the expiry rule's switch-off is an expired subscription to renew, to the cabinet
                 "status": subscription.customer_status,
+                "managed_traffic_cycle": subscription.managed_traffic_cycle,
+                "traffic_reset_at": subscription.traffic_reset_at,
                 "is_unlimited": subscription.is_unlimited,
                 "plan_name": subscription.plan_snapshot.display_name(locale),
                 "plan_icon_emoji_id": subscription.plan_snapshot.icon_emoji_id,

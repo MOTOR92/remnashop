@@ -18,6 +18,7 @@ import {
   type SubscriptionRow,
   type SubscriptionSort,
   type SubscriptionStatus,
+  resetStrategyKey,
 } from "@entities/subscriptions/api";
 import { usePermissions } from "@entities/user/use-current-user";
 import { PanelSyncButtons } from "@features/panel-sync/PanelSyncButtons";
@@ -322,7 +323,7 @@ export function SubscriptionsPage() {
                                   {formatTraffic(subscription.effective_traffic_limit, unlimitedLabel)}
                                 </span>
                                 <span className="block truncate text-xs text-muted-foreground">
-                                  {t(`subscriptions.edit.strategy.${subscription.traffic_limit_strategy}`)}
+                                  {t(`subscriptions.edit.strategy.${resetStrategyKey(subscription.traffic_limit_strategy, Boolean(subscription.managed_traffic_cycle))}`)}
                                 </span>
                               </span>
                               <span className="text-sm font-medium tabular-nums text-foreground">

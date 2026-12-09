@@ -33,6 +33,7 @@ def _subscription(status: str, **overrides: Any) -> Optional[SimpleNamespace]:
     values: dict[str, Any] = {
         "status": SubscriptionStatus(status),
         "is_trial": False,
+        "managed_traffic_cycle": False,
         "traffic_limit_strategy": TrafficLimitStrategy.NO_RESET,
         "effective_traffic_limit": 100,
         "effective_device_limit": 3,
@@ -80,6 +81,33 @@ def test_default_menu_is_valid_html_for_every_state(
     for kwargs in ({"user_id": "", "user_discount": ""}, {"user_discount": "15"}):
         text = _menu(locale, status, extra_count=2, subscription=subscription, **kwargs)
         validate_telegram_html(text, code=ErrorCode.TRANSLATION_HTML_INVALID)
+
+
+@pytest.mark.parametrize("locale", [Locale.RU, Locale.EN])
+@pytest.mark.parametrize("status", ["ACTIVE", "LIMITED", "EXPIRED", "DISABLED"])
+def test_managed_menu_is_valid_html(locale: Locale, status: str) -> None:
+    text = _menu(
+        locale,
+        status,
+        subscription={
+            "managed_traffic_cycle": True,
+            "traffic_limit_strategy": TrafficLimitStrategy.MONTH_ROLLING,
+        },
+    )
+    validate_telegram_html(text, code=ErrorCode.TRANSLATION_HTML_INVALID)
+
+
+def test_managed_limited_menu_does_not_offer_immediate_reset() -> None:
+    text = _menu(
+        Locale.EN,
+        "LIMITED",
+        subscription={
+            "managed_traffic_cycle": True,
+            "traffic_limit_strategy": TrafficLimitStrategy.MONTH_ROLLING,
+        },
+    )
+    assert "Early renewal does not reset traffic." in text
+    assert "reset it now" not in text
 
 
 def test_active_block_shows_limits_and_expiry() -> None:

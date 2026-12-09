@@ -92,6 +92,7 @@ class PlanResponse(ResponseModel):
     type: PlanType
     availability: PlanAvailability
     traffic_limit_strategy: TrafficLimitStrategy
+    traffic_reset_by_core: bool = False
     traffic_limit: int
     device_limit: int
     allowed_telegram_ids: list[int]
@@ -167,6 +168,7 @@ class CreatePlanRequest(PlanIconRequest, PlanPartsRequest):
     badge: Optional[PlanBadge] = None
     type: PlanType
     traffic_limit_strategy: TrafficLimitStrategy = TrafficLimitStrategy.NO_RESET
+    traffic_reset_by_core: bool = False
     traffic_limit: int = Field(ge=0)
     device_limit: int = Field(ge=0)
     is_trial: bool = False
@@ -188,6 +190,7 @@ class UpdatePlanRequest(PlanIconRequest, PlanPartsRequest):
     badge: Optional[PlanBadge] = None
     type: Optional[PlanType] = None
     traffic_limit_strategy: Optional[TrafficLimitStrategy] = None
+    traffic_reset_by_core: Optional[bool] = None
     traffic_limit: Optional[int] = Field(default=None, ge=0)
     device_limit: Optional[int] = Field(default=None, ge=0)
     is_active: Optional[bool] = None
