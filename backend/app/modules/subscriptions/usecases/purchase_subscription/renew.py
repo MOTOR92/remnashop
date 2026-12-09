@@ -1,5 +1,5 @@
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Optional
 
 from loguru import logger
@@ -30,6 +30,7 @@ from app.modules.subscriptions.panel import (
     revert_panel_to_owner,
 )
 from app.modules.subscriptions.repository import SubscriptionRepository
+from app.modules.subscriptions.traffic_grid import assert_cycle_purchase_compatible
 from app.modules.subscriptions.unlimited import (
     expiry_after,
     is_unlimited_expiry,
@@ -96,12 +97,14 @@ class RenewPurchase:
                     "An unlimited subscription can't be renewed",
                     code=ErrorCode.SUBSCRIPTION_UNLIMITED,
                 )
+            data = _cycle_renewal_data(target, data)
             # a refund before the renewal lands puts the panel back on it
             grace: Optional[GraceSettingsDto] = None
             if target.grace_until is not None:
                 grace = await self._settings_repository.get_grace_settings()
 
         expire_at, added_days, anchor_day = await self._extend_panel(target, data)
+        restart_at = _cycle_restart_at(target, data, expire_at, added_days)
         turn_on_after = not await self._end_switch_off(target)
 
         tag_applied, terms_applied = await self._apply_current_plan(data, target)
@@ -117,6 +120,7 @@ class RenewPurchase:
                 tag_applied=tag_applied,
                 terms_applied=terms_applied,
                 turn_on_after=turn_on_after,
+                restart_at=restart_at,
             )
         except OrderNotPaidError:
             await self._undo_refunded(target, grace)
@@ -208,8 +212,8 @@ class RenewPurchase:
             anchor_day = term_anchor(
                 base, data.duration_days, exact_days=data.exact_days, anchor_day=anchor
             )
-            if target.grace_until is not None:
-                # the panel's extend would add to the grace end
+            if target.grace_until is not None or target.managed_traffic_cycle:
+                # the panel's extend would add to the grace end or a drifted expiry
                 expire_at = (await self._set_expiry(target, data, end)).expire_at
             else:
                 extended = await self._remnawave_sdk.users.extend_user(
@@ -254,6 +258,7 @@ class RenewPurchase:
         tag_applied: bool,
         terms_applied: bool,
         turn_on_after: bool,
+        restart_at: Optional[datetime],
     ) -> tuple[SubscriptionDto, bool]:
         async with self._uow:
             if data.idempotency_key is not None:
@@ -283,9 +288,13 @@ class RenewPurchase:
                 paid=data.price_paid,
                 currency=data.currency,
                 previous_expire_at=target.expire_at,
-                starts_at=_term_start(target, data),
+                starts_at=_renewed_term_start(target, data, expire_at, added_days),
                 payment_key=data.idempotency_key,
             )
+            if restart_at is not None and expire_at > datetime_now():
+                subscription = await self._subscription_repository.restart_traffic_cycle(
+                    subscription.id, restart_at
+                )
             # plain days and day terms clear it: their end sits off any anchor
             if anchor_day != subscription.term_anchor_day:
                 subscription = await self._subscription_repository.set_term_anchor_day(
@@ -314,7 +323,12 @@ class RenewPurchase:
                 )
             )
 
-        await self._push_after_commit(subscription, left_grace, revived=revived)
+        await self._push_after_commit(
+            subscription,
+            left_grace,
+            revived=revived,
+            managed_enable_failed=target.disabled_by_expiry and turn_on_after,
+        )
 
         logger.info(
             f"{actor.log} Renewed subscription '{subscription.id}' by {data.duration_days}d"
@@ -327,10 +341,16 @@ class RenewPurchase:
         left_grace: Optional[GraceSettingsDto],
         *,
         revived: bool,
+        managed_enable_failed: bool,
     ) -> None:
+        if subscription.managed_traffic_cycle and managed_enable_failed:
+            async with self._uow:
+                await self._subscription_repository.mark_panel_restore_due(
+                    subscription.id, datetime_now()
+                )
         if left_grace is not None:
             await self._push_out_of_grace(subscription, left_grace)
-        if revived:
+        if revived and not subscription.managed_traffic_cycle:
             try:
                 await self._remnawave_sdk.users.update_user(
                     panel_update(id=subscription.remnawave_user_id, status=UserStatus.ACTIVE)
@@ -405,6 +425,8 @@ class RenewPurchase:
                 "An unlimited subscription can't be renewed",
                 code=ErrorCode.SUBSCRIPTION_UNLIMITED,
             )
+        if target.managed_traffic_cycle:
+            return max(target.expire_at, datetime_now())
         return max(panel_user.expire_at, datetime_now())
 
     async def _apply_pinned_renewal(
@@ -513,9 +535,44 @@ class RenewPurchase:
         return await self._remnawave_sdk.users.update_user(request)
 
 
+def _cycle_renewal_data(
+    target: SubscriptionDto, data: PurchaseSubscriptionDto
+) -> PurchaseSubscriptionDto:
+    if data.apply_current_plan:
+        assert_cycle_purchase_compatible(
+            target, data.plan_snapshot, renewal=True, now=datetime_now()
+        )
+    if not target.managed_traffic_cycle:
+        return data
+    if data.duration_days <= 0:
+        raise ValidationError(
+            "Core reset cannot renew to an unlimited term", code=ErrorCode.RENEW_PLAN_MISMATCH
+        )
+    return replace(data, reset_traffic=False, exact_days=True)
+
+
+def _cycle_restart_at(
+    target: SubscriptionDto, data: PurchaseSubscriptionDto, expire_at: datetime, added_days: int
+) -> Optional[datetime]:
+    if not target.managed_traffic_cycle or data.price_paid <= 0 or added_days <= 0:
+        return None
+    start = expire_at - timedelta(days=added_days)
+    if start > truncate_to_ms(target.expire_at) or target.grace_until is not None:
+        return start
+    return None
+
+
 def _live_anchor(target: SubscriptionDto) -> Optional[int]:
     """A lapsed subscription starts a new term today: its old anchor doesn't apply."""
     return target.term_anchor_day if target.expire_at > datetime_now() else None
+
+
+def _renewed_term_start(
+    target: SubscriptionDto, data: PurchaseSubscriptionDto, expire_at: datetime, added_days: int
+) -> datetime:
+    if target.managed_traffic_cycle and added_days > 0:
+        return expire_at - timedelta(days=added_days)
+    return _term_start(target, data)
 
 
 def _term_start(target: SubscriptionDto, data: PurchaseSubscriptionDto) -> datetime:

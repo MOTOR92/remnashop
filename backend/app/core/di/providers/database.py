@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import (
 )
 
 from app.core.config import AppConfig
+from app.core.db.panel_profile_locks import PROFILE_LOCK_ENGINE_KEY
 from app.core.db.standalone import connect_args
 from app.core.db.uow import UnitOfWork
 
@@ -53,10 +54,27 @@ class DatabaseProvider(Provider):
         await engine.dispose()
 
     @provide
-    def get_session_maker(self, engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
-        session_maker = async_sessionmaker(bind=engine, expire_on_commit=False, autoflush=False)
-        logger.debug("Created session maker")
-        return session_maker
+    async def get_session_maker(
+        self, engine: AsyncEngine, config: AppConfig
+    ) -> AsyncIterable[async_sessionmaker[AsyncSession]]:
+        lock_engine = create_async_engine(
+            url=config.database.dsn,
+            pool_size=4,
+            max_overflow=0,
+            pool_timeout=5,
+            pool_pre_ping=True,
+            pool_recycle=config.database.pool_recycle,
+            connect_args=connect_args(config.database),
+        )
+        try:
+            yield async_sessionmaker(
+                bind=engine,
+                expire_on_commit=False,
+                autoflush=False,
+                info={PROFILE_LOCK_ENGINE_KEY: lock_engine},
+            )
+        finally:
+            await lock_engine.dispose()
 
     @provide(scope=Scope.REQUEST)
     async def provide_session(

@@ -1,15 +1,16 @@
 from datetime import datetime, timedelta
 from typing import Final, Optional, cast
 
-from sqlalchemy import CursorResult, delete, select, update
+from sqlalchemy import CursorResult, delete, exists, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db.models.addon_grant_idempotency import AddOnGrantIdempotency
+from app.core.db.models.subscription import Subscription
 from app.core.db.models.subscription_purchase_idempotency import SubscriptionPurchaseIdempotency
 from app.core.db.models.transaction import Transaction
 from app.core.db.timestamp import NOW_FUNC
-from app.core.enums import TransactionStatus
+from app.core.enums import SubscriptionStatus, TransactionStatus
 from app.core.error_codes import ErrorCode
 from app.modules.subscriptions.domain import OrderNotPaidError, SupersededError
 
@@ -62,6 +63,10 @@ class PurchaseIdempotencyRepository:
             token = reclaimed.scalar_one_or_none()
         await self.session.flush()
         return token
+
+    async def check_claim(self, key: str, token: Optional[datetime]) -> Optional[int]:
+        await self._assert_order_paid(key)
+        return await self.lock(key, token)
 
     async def find_claim_token(self, key: str) -> Optional[datetime]:
         token: Optional[datetime] = await self.session.scalar(
@@ -202,10 +207,18 @@ class PurchaseIdempotencyRepository:
         await self.session.flush()
 
     async def delete_stale(self, cutoff: datetime) -> tuple[int, int]:
-        purchase = await self.session.execute(
-            delete(SubscriptionPurchaseIdempotency).where(
-                SubscriptionPurchaseIdempotency.created_at < cutoff
+        pin = SubscriptionPurchaseIdempotency
+        unresolved_managed = (
+            pin.subscription_id.is_(None)
+            & pin.renew_expire_at.is_not(None)
+            & exists().where(
+                Subscription.id == pin.renew_subscription_id,
+                Subscription.traffic_cycle_anchor_at.is_not(None),
+                Subscription.status != SubscriptionStatus.DELETED,
             )
+        )
+        purchase = await self.session.execute(
+            delete(pin).where(pin.created_at < cutoff, ~unresolved_managed)
         )
         addon = await self.session.execute(
             delete(AddOnGrantIdempotency).where(AddOnGrantIdempotency.created_at < cutoff)

@@ -6,7 +6,7 @@ from typing import Optional
 
 from loguru import logger
 from remnapy import RemnawaveSDK
-from remnapy.enums import UserStatus
+from remnapy.enums import TrafficLimitStrategy, UserStatus
 from remnapy.models import UpdateUserRequestDto, UpdateUserResponseDto
 
 from app.core.actor import Actor
@@ -36,6 +36,7 @@ from app.modules.subscriptions.panel import (
 )
 from app.modules.subscriptions.ports import RecurringPaymentCloser
 from app.modules.subscriptions.repository import SubscriptionRepository
+from app.modules.subscriptions.traffic_grid import assert_cycle_purchase_compatible
 from app.modules.subscriptions.unlimited import expiry_after, term_anchor, term_days
 
 
@@ -127,6 +128,7 @@ class ChangePurchase:
                     "Cannot change a deleted subscription", code=ErrorCode.SUBSCRIPTION_DELETED
                 )
 
+        data = _cycle_change_data(old, data)
         term = await self._new_term(old, data)
         plan, final_expire_at, credit_days = data.plan_snapshot, term.expire_at, term.credit_days
 
@@ -168,6 +170,10 @@ class ChangePurchase:
                         status=SubscriptionStatus(panel_user.status),
                         term_anchor_day=term.anchor_day,
                         replaced_paid=old_paid,
+                        cycle_anchor_at=locked_old.traffic_cycle_anchor_at,
+                        cycle_period_days=locked_old.traffic_cycle_period_days,
+                        cycle_next_at=locked_old.traffic_cycle_next_at,
+                        cycle_last_reset_at=locked_old.traffic_cycle_last_reset_at,
                     )
                 )
                 await self._record_credit(old, updated, data, term)
@@ -264,6 +270,10 @@ class ChangePurchase:
             expire_at,
             enable=_turns_on(old, expire_at),
         )
+        if old.managed_traffic_cycle:
+            request = request.model_copy(
+                update={"traffic_limit_strategy": TrafficLimitStrategy.NO_RESET}
+            )
         if old.grace_until is None:
             return request
         async with self._uow:
@@ -355,6 +365,19 @@ class ChangePurchase:
                 payment_key=None,
                 kind=CreditSegmentKind.CARRIED,
             )
+
+
+def _cycle_change_data(
+    old: SubscriptionDto, data: PurchaseSubscriptionDto
+) -> PurchaseSubscriptionDto:
+    assert_cycle_purchase_compatible(old, data.plan_snapshot, renewal=False, now=datetime_now())
+    if not old.managed_traffic_cycle:
+        return data
+    if data.duration_days <= 0 and not data.keep_expire_at:
+        raise ValidationError(
+            "Core reset cannot change to an unlimited term", code=ErrorCode.PLAN_NOT_AVAILABLE
+        )
+    return replace(data, exact_days=True, reset_traffic=False)
 
 
 def _turns_on(old: SubscriptionDto, expire_at: datetime) -> bool:

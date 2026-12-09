@@ -1,9 +1,52 @@
+import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
-from typing import Final
+from decimal import Decimal
+from typing import Final, Optional
+from uuid import uuid4
+import httpx
 import pytest
+from remnapy import RemnawaveSDK
 from remnapy.enums import TrafficLimitStrategy
+from sqlalchemy import delete, select, update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
+from app.core.config import AppConfig
+from app.core.constants import GB_TO_BYTES
+from app.core.db.models.subscription import Subscription
+from app.core.db.models.subscription_purchase_idempotency import SubscriptionPurchaseIdempotency
+from app.core.db.models.traffic_cycle_reset import TrafficCycleReset
+from app.core.db.models.transaction import Transaction
+from app.core.db.models.user import User
+from app.core.db.uow import UnitOfWork
+from app.core.enums import Currency, PurchaseType, SubscriptionStatus
+from app.core.exceptions import RetryableTaskError, ValidationError
+from app.core.utils.time import datetime_now
+from app.modules.pricing import PricingRepository
+from app.modules.settings import SettingsRepository
+from app.modules.subscriptions.credit_segment_repository import CreditSegmentRepository
+from app.modules.subscriptions.dto import (
+    CreateSubscriptionDto,
+    PurchaseSubscriptionDto,
+    SubscriptionDto,
+)
+from app.modules.subscriptions.idempotency_repository import PurchaseIdempotencyRepository
+from app.modules.subscriptions.lifecycle import SubscriptionLifecycleService
+from app.modules.subscriptions.panel import new_panel_user
+from app.modules.subscriptions.profile_guard import profile_guard
+from app.modules.subscriptions.repository import SubscriptionRepository
+from app.modules.subscriptions.traffic_cycle_repository import TrafficCycleRepository
 from app.modules.subscriptions.traffic_grid import next_point, on_grid, period_for, reset_proof
-from tests.modules.subscriptions.factories import make_plan_snapshot
+from app.modules.subscriptions.usecases.purchase_subscription import PurchaseSubscriptionUseCase
+from app.modules.subscriptions.usecases.reset_paid_traffic_cycle import ResetPaidTrafficCycleUseCase
+from app.modules.subscriptions.usecases.sweep_traffic_cycles import SweepTrafficCyclesUseCase
+from app.modules.users import CreateUserDto, UserDto, UserRepository
+from tests.fakes.events import RecordingEventPublisher
+from tests.fakes.recurring import make_recurring_lifecycle
+from tests.fakes.remnawave import make_fake_remnawave_transport
+from tests.modules.subscriptions.factories import make_eligibility, make_plan_snapshot
 
 
 _ANCHOR: Final[datetime] = datetime(2026, 1, 31, 12, 0, tzinfo=timezone.utc)
@@ -47,3 +90,588 @@ def test_proof_rejects_old_or_future_marker() -> None:
     assert reset_proof(now + timedelta(seconds=3), **kwargs) is None
     assert reset_proof(due.replace(tzinfo=None), **kwargs) is None
     assert reset_proof(due + timedelta(seconds=1), **kwargs) == due + timedelta(seconds=1)
+
+
+@pytest.fixture
+async def quota_engine() -> AsyncIterator[AsyncEngine]:
+    engine = create_async_engine(AppConfig.get().database.dsn)
+    try:
+        yield engine
+    finally:
+        await engine.dispose()
+
+
+@asynccontextmanager
+async def _profile(
+    engine: AsyncEngine,
+    sdk: RemnawaveSDK,
+    *,
+    due_offset: timedelta = timedelta(minutes=-1),
+    expiry_offset: timedelta = timedelta(days=30),
+    status: SubscriptionStatus = SubscriptionStatus.ACTIVE,
+) -> AsyncIterator[SubscriptionDto]:
+    async with AsyncSession(engine, expire_on_commit=False, autoflush=False) as session:
+        users = UserRepository(session)
+        user = await users.create(CreateUserDto(name="quota-test-buyer", telegram_id=9201001))
+        now = datetime_now()
+        due = now + due_offset
+        expire_at = now + expiry_offset
+        plan = make_plan_snapshot(
+            price_paid=Decimal("100"),
+            traffic_limit_strategy=TrafficLimitStrategy.MONTH_ROLLING,
+        )
+        panel = await sdk.users.create_user(
+            new_panel_user(user, plan, expire_at, "quota_test_").model_copy(
+                update={"traffic_limit_strategy": TrafficLimitStrategy.NO_RESET}
+            )
+        )
+        subscription = await SubscriptionRepository(session).create(
+            CreateSubscriptionDto(
+                user_id=user.id,
+                remnawave_user_id=panel.id,
+                status=status,
+                traffic_limit=100,
+                device_limit=3,
+                traffic_limit_strategy=TrafficLimitStrategy.MONTH_ROLLING,
+                expire_at=panel.expire_at,
+                url=panel.subscription_url,
+                plan_snapshot=plan,
+                traffic_cycle_anchor_at=due - timedelta(days=30),
+                traffic_cycle_period_days=30,
+                traffic_cycle_next_at=due,
+            )
+        )
+        await session.commit()
+    try:
+        yield subscription
+    finally:
+        async with AsyncSession(engine) as session:
+            await session.execute(delete(User).where(User.id == subscription.user_id))
+            await session.commit()
+
+
+def _case(session: AsyncSession, sdk: RemnawaveSDK) -> ResetPaidTrafficCycleUseCase:
+    subscriptions = SubscriptionRepository(session)
+    return ResetPaidTrafficCycleUseCase(
+        subscriptions,
+        TrafficCycleRepository(session),
+        UserRepository(session),
+        sdk,
+        UnitOfWork(session),
+        SubscriptionLifecycleService(subscriptions, CreditSegmentRepository(session)),
+    )
+
+
+class _Panel:
+    def __init__(self, *, lose_response: bool = False) -> None:
+        transport, self.store, _ = make_fake_remnawave_transport()
+        self.resets = 0
+        self.writes = 0
+        self.lose_renew_response = False
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.method != "GET":
+                self.writes += 1
+            response = transport.handle_request(request)
+            if (
+                self.lose_renew_response
+                and request.method == "PATCH"
+                and request.url.path.endswith("/users")
+                and b'"expireAt"' in request.content
+            ):
+                self.lose_renew_response = False
+                raise httpx.ReadTimeout("renewal applied, response lost", request=request)
+            if request.url.path.endswith("/actions/reset-traffic"):
+                self.resets += 1
+                if lose_response and self.resets == 1:
+                    raise httpx.ReadTimeout("reset applied, response lost", request=request)
+            return response
+
+        self.client = httpx.AsyncClient(
+            transport=httpx.MockTransport(handler), base_url="http://fake-panel.test/api"
+        )
+        self.sdk = RemnawaveSDK(client=self.client)
+
+    async def close(self) -> None:
+        await self.client.aclose()
+
+
+async def _run(engine: AsyncEngine, panel: _Panel, subscription_id: int) -> str:
+    async with AsyncSession(engine, expire_on_commit=False, autoflush=False) as session:
+        return await _case(session, panel.sdk).system(subscription_id)
+
+
+async def test_due_cycle_resets_once_even_after_lost_reply(quota_engine: AsyncEngine) -> None:
+    panel = _Panel(lose_response=True)
+    try:
+        async with _profile(
+            quota_engine, panel.sdk, status=SubscriptionStatus.LIMITED
+        ) as subscription:
+            payload = panel.store[subscription.remnawave_user_id]
+            payload["userTraffic"]["usedTrafficBytes"] = 100 * GB_TO_BYTES
+            payload["status"] = "LIMITED"
+            with pytest.raises(Exception, match="reset applied, response lost"):
+                await _run(quota_engine, panel, subscription.id)
+            assert panel.resets == 1
+            async with AsyncSession(quota_engine) as session:
+                attempt = await session.scalar(
+                    select(TrafficCycleReset).where(
+                        TrafficCycleReset.subscription_id == subscription.id
+                    )
+                )
+                assert attempt is not None
+                assert attempt.state == "attempted"
+            # The customer already consumed part of the renewed quota before recovery.
+            payload["userTraffic"]["usedTrafficBytes"] = 5 * GB_TO_BYTES
+            assert await _run(quota_engine, panel, subscription.id) == "applied"
+            assert await _run(quota_engine, panel, subscription.id) == "not_due"
+            assert panel.resets == 1
+            assert payload["userTraffic"]["usedTrafficBytes"] == 5 * GB_TO_BYTES
+            async with AsyncSession(quota_engine) as session:
+                row = await SubscriptionRepository(session).get_by_id(subscription.id)
+                assert row.status is SubscriptionStatus.ACTIVE
+                assert row.traffic_cycle_anchor_at == subscription.traffic_cycle_anchor_at
+                assert subscription.traffic_cycle_next_at is not None
+                assert row.traffic_cycle_next_at == (
+                    subscription.traffic_cycle_next_at + timedelta(days=30)
+                )
+                assert not await SubscriptionRepository(session).has_open_cycle_reset(
+                    subscription.remnawave_user_id
+                )
+    finally:
+        await panel.close()
+
+
+async def test_committed_claim_without_proof_is_never_sent_again(
+    quota_engine: AsyncEngine,
+) -> None:
+    panel = _Panel()
+    try:
+        async with _profile(quota_engine, panel.sdk) as subscription:
+            assert subscription.traffic_cycle_next_at is not None
+            async with AsyncSession(quota_engine, expire_on_commit=False) as session:
+                repo = TrafficCycleRepository(session)
+                claim = await repo.claim(
+                    subscription_id=subscription.id,
+                    panel_id=subscription.remnawave_user_id,
+                    owner_id=subscription.user_id,
+                    due=subscription.traffic_cycle_next_at,
+                    now=datetime_now(),
+                    previous_reset=None,
+                )
+                await session.commit()
+            assert await _run(quota_engine, panel, subscription.id) == "waiting"
+            async with AsyncSession(quota_engine) as session:
+                await session.execute(
+                    update(TrafficCycleReset)
+                    .where(TrafficCycleReset.id == claim)
+                    .values(attempted_at=datetime_now() - timedelta(minutes=3))
+                )
+                await session.commit()
+            assert await _run(quota_engine, panel, subscription.id) == "waiting"
+            assert await _run(quota_engine, panel, subscription.id) == "review"
+            assert panel.resets == 0
+    finally:
+        await panel.close()
+
+
+async def test_future_cycle_and_panel_drift_are_not_reset(quota_engine: AsyncEngine) -> None:
+    panel = _Panel()
+    try:
+        async with _profile(quota_engine, panel.sdk, due_offset=timedelta(days=1)) as subscription:
+            assert await _run(quota_engine, panel, subscription.id) == "not_due"
+        # The fake panel uses unique IDs within each transport; the old DB row was removed.
+        async with _profile(quota_engine, panel.sdk) as subscription:
+            panel.store[subscription.remnawave_user_id]["trafficLimitBytes"] = 1
+            assert await _run(quota_engine, panel, subscription.id) == "panel_drift"
+        assert panel.resets == 0
+    finally:
+        await panel.close()
+
+
+async def test_journal_rejects_second_open_claim_for_same_profile(
+    quota_engine: AsyncEngine,
+) -> None:
+    panel = _Panel()
+    try:
+        async with _profile(quota_engine, panel.sdk) as subscription:
+            assert subscription.traffic_cycle_next_at is not None
+            async with AsyncSession(quota_engine) as session:
+                repo = TrafficCycleRepository(session)
+                await repo.claim(
+                    subscription_id=subscription.id,
+                    panel_id=subscription.remnawave_user_id,
+                    owner_id=subscription.user_id,
+                    due=subscription.traffic_cycle_next_at,
+                    now=datetime_now(),
+                    previous_reset=None,
+                )
+                await session.commit()
+            async with AsyncSession(quota_engine) as session:
+                repo = TrafficCycleRepository(session)
+                with pytest.raises(IntegrityError):
+                    await repo.claim(
+                        subscription_id=subscription.id,
+                        panel_id=subscription.remnawave_user_id,
+                        owner_id=subscription.user_id,
+                        due=subscription.traffic_cycle_next_at - timedelta(days=30),
+                        now=datetime_now(),
+                        previous_reset=None,
+                    )
+                await session.rollback()
+    finally:
+        await panel.close()
+
+
+async def test_profile_guard_is_cross_session_and_profile_local(
+    quota_engine: AsyncEngine,
+) -> None:
+    async with AsyncSession(quota_engine) as first, AsyncSession(quota_engine) as second:
+
+        async def contend() -> None:
+            async with profile_guard(second, 9201002):
+                raise AssertionError("concurrent lock acquired")
+
+        async with profile_guard(first, 9201002):
+            async with profile_guard(first, 9201002):
+                pass
+            with pytest.raises(RetryableTaskError):
+                await asyncio.create_task(contend())
+            async with profile_guard(second, 9201003):
+                pass
+        async with profile_guard(second, 9201002):
+            pass
+
+
+@asynccontextmanager
+async def _buyer(engine: AsyncEngine) -> AsyncIterator[UserDto]:
+    async with AsyncSession(engine, expire_on_commit=False, autoflush=False) as session:
+        buyer = await UserRepository(session).create(
+            CreateUserDto(name="quota-purchase-test", telegram_id=9201004)
+        )
+        await session.commit()
+    try:
+        yield buyer
+    finally:
+        async with AsyncSession(engine) as session:
+            await session.execute(
+                delete(SubscriptionPurchaseIdempotency).where(
+                    SubscriptionPurchaseIdempotency.key.startswith(f"quota-test-{buyer.id}-")
+                )
+            )
+            await session.execute(
+                delete(SubscriptionPurchaseIdempotency).where(
+                    SubscriptionPurchaseIdempotency.key.in_(
+                        select(Transaction.idempotency_key).where(Transaction.user_id == buyer.id)
+                    )
+                )
+            )
+            await session.execute(delete(User).where(User.id == buyer.id))
+            await session.commit()
+
+
+def _purchase_case(session: AsyncSession, panel: _Panel) -> PurchaseSubscriptionUseCase:
+    subscriptions = SubscriptionRepository(session)
+    return PurchaseSubscriptionUseCase(
+        subscriptions,
+        make_eligibility(session),
+        panel.sdk,
+        UnitOfWork(session),
+        RecordingEventPublisher(),
+        SubscriptionLifecycleService(subscriptions, CreditSegmentRepository(session)),
+        PricingRepository(session),
+        PurchaseIdempotencyRepository(session),
+        UserRepository(session),
+        AppConfig.get(),
+        SettingsRepository(session),
+        recurring_closer=make_recurring_lifecycle(session),
+    )
+
+
+def _purchase(
+    buyer: UserDto,
+    kind: PurchaseType = PurchaseType.NEW,
+    *,
+    target: Optional[int] = None,
+    trial: bool = False,
+) -> PurchaseSubscriptionDto:
+    price = Decimal(0) if trial else Decimal(299)
+    return PurchaseSubscriptionDto(
+        user_id=buyer.id,
+        plan_snapshot=make_plan_snapshot(
+            plan_id=2 if trial else 1,
+            price_paid=price,
+            is_trial=trial,
+            traffic_limit_strategy=TrafficLimitStrategy.MONTH_ROLLING,
+            traffic_reset_by_core=not trial,
+        ),
+        duration_days=3 if trial else 30,
+        price_paid=price,
+        currency=Currency.RUB,
+        purchase_type=kind,
+        target_subscription_id=target,
+        idempotency_key=f"quota-test-{buyer.id}-{uuid4().hex}",
+        reset_traffic=not trial,
+        apply_current_plan=True,
+        enforce_subscription_cap=False,
+    )
+
+
+async def _buy(
+    engine: AsyncEngine,
+    panel: _Panel,
+    buyer: UserDto,
+    data: PurchaseSubscriptionDto,
+    *,
+    enabled: bool,
+) -> SubscriptionDto:
+    # This fixture parameter selects the sold strategy, not an environment flag.
+    if data.purchase_type is PurchaseType.NEW:
+        data = replace(
+            data,
+            plan_snapshot=replace(
+                data.plan_snapshot,
+                traffic_reset_by_core=enabled and not data.plan_snapshot.is_trial,
+            ),
+        )
+    async with AsyncSession(engine, expire_on_commit=False, autoflush=False) as session:
+        return await _purchase_case(session, panel)(buyer, data)
+
+
+async def test_early_renew_keeps_remaining_quota_and_original_cycle(
+    quota_engine: AsyncEngine,
+) -> None:
+    panel = _Panel()
+    try:
+        async with _buyer(quota_engine) as buyer:
+            original = await _buy(quota_engine, panel, buyer, _purchase(buyer), enabled=True)
+            assert original.managed_traffic_cycle
+            assert original.traffic_cycle_anchor_at is not None
+            assert original.traffic_cycle_next_at == (
+                original.traffic_cycle_anchor_at + timedelta(days=30)
+            )
+            assert original.traffic_limit_strategy is TrafficLimitStrategy.MONTH_ROLLING
+            payload = panel.store[original.remnawave_user_id]
+            assert payload["trafficLimitStrategy"] == "NO_RESET"
+            payload["userTraffic"]["usedTrafficBytes"] = 80 * GB_TO_BYTES
+            order = _purchase(buyer, PurchaseType.RENEW, target=original.id)
+            # Renewal follows the sold Core strategy, not an environment flag.
+            renewed = await _buy(quota_engine, panel, buyer, order, enabled=False)
+            repeated = await _buy(quota_engine, panel, buyer, order, enabled=False)
+            assert renewed.id == repeated.id == original.id
+            assert renewed.expire_at == repeated.expire_at
+            assert abs(renewed.expire_at - original.expire_at - timedelta(days=30)) < timedelta(
+                milliseconds=2
+            )
+            assert renewed.traffic_cycle_next_at == original.traffic_cycle_next_at
+            assert renewed.traffic_cycle_anchor_at == original.traffic_cycle_anchor_at
+            assert payload["userTraffic"]["usedTrafficBytes"] == 80 * GB_TO_BYTES
+            assert payload["trafficLimitBytes"] == 100 * GB_TO_BYTES
+            assert panel.resets == 0
+            assert await _run(quota_engine, panel, original.id) == "not_due"
+
+            # Move the fixed test grid to a due boundary, without touching the
+            # paid expiry or panel usage.
+            due = datetime_now() - timedelta(seconds=1)
+            async with AsyncSession(quota_engine) as session:
+                await session.execute(
+                    update(Subscription)
+                    .where(Subscription.id == original.id)
+                    .values(
+                        traffic_cycle_anchor_at=due - timedelta(days=30),
+                        traffic_cycle_next_at=due,
+                    )
+                )
+                await session.commit()
+            async with AsyncSession(
+                quota_engine, expire_on_commit=False, autoflush=False
+            ) as session:
+                sweep = SweepTrafficCyclesUseCase(
+                    TrafficCycleRepository(session), _case(session, panel.sdk), UnitOfWork(session)
+                )
+                await sweep.system()
+                await sweep.system()
+            assert panel.resets == 1
+            assert payload["userTraffic"]["usedTrafficBytes"] == 0
+            async with AsyncSession(quota_engine) as session:
+                row = await SubscriptionRepository(session).get_by_id(original.id)
+                assert row.traffic_cycle_next_at == due + timedelta(days=30)
+                assert row.expire_at == renewed.expire_at
+    finally:
+        await panel.close()
+
+
+@pytest.mark.parametrize("strategy", list(TrafficLimitStrategy))
+async def test_native_strategy_stays_panel_owned(
+    quota_engine: AsyncEngine, strategy: TrafficLimitStrategy
+) -> None:
+    panel = _Panel()
+    try:
+        async with _buyer(quota_engine) as buyer:
+            data = _purchase(buyer)
+            data = replace(
+                data, plan_snapshot=replace(data.plan_snapshot, traffic_limit_strategy=strategy)
+            )
+            native = await _buy(quota_engine, panel, buyer, data, enabled=False)
+            assert not native.managed_traffic_cycle
+            assert panel.store[native.remnawave_user_id]["trafficLimitStrategy"] == strategy.value
+    finally:
+        await panel.close()
+
+
+async def test_explicit_core_grant_keeps_reset_strategy(quota_engine: AsyncEngine) -> None:
+    panel = _Panel()
+    try:
+        async with _buyer(quota_engine) as buyer:
+            data = _purchase(buyer)
+            data = replace(
+                data,
+                price_paid=Decimal(0),
+                plan_snapshot=replace(data.plan_snapshot, price_paid=Decimal(0)),
+            )
+            granted = await _buy(quota_engine, panel, buyer, data, enabled=True)
+            assert granted.managed_traffic_cycle
+            assert granted.plan_snapshot.traffic_reset_by_core
+            assert panel.store[granted.remnawave_user_id]["trafficLimitStrategy"] == "NO_RESET"
+            due = datetime_now() - timedelta(seconds=1)
+            async with AsyncSession(quota_engine) as session:
+                await session.execute(
+                    update(Subscription)
+                    .where(Subscription.id == granted.id)
+                    .values(
+                        traffic_cycle_anchor_at=due - timedelta(days=30),
+                        traffic_cycle_next_at=due,
+                    )
+                )
+                await session.commit()
+            assert await _run(quota_engine, panel, granted.id) == "applied"
+            assert panel.resets == 1
+    finally:
+        await panel.close()
+
+
+async def test_native_profile_cannot_change_reset_owner_via_renewal(
+    quota_engine: AsyncEngine,
+) -> None:
+    panel = _Panel()
+    try:
+        async with _buyer(quota_engine) as buyer:
+            native = await _buy(quota_engine, panel, buyer, _purchase(buyer), enabled=False)
+            writes = panel.writes
+            with pytest.raises(ValidationError, match="reset ownership"):
+                await _buy(
+                    quota_engine,
+                    panel,
+                    buyer,
+                    _purchase(buyer, PurchaseType.RENEW, target=native.id),
+                    enabled=True,
+                )
+            assert panel.writes == writes
+    finally:
+        await panel.close()
+
+
+async def test_native_monthly_preserves_native_renewal(quota_engine: AsyncEngine) -> None:
+    panel = _Panel()
+    try:
+        async with _buyer(quota_engine) as buyer:
+            original = await _buy(quota_engine, panel, buyer, _purchase(buyer), enabled=False)
+            assert not original.managed_traffic_cycle
+            payload = panel.store[original.remnawave_user_id]
+            assert payload["trafficLimitStrategy"] == "MONTH_ROLLING"
+            payload["userTraffic"]["usedTrafficBytes"] = 80 * GB_TO_BYTES
+            renewed = await _buy(
+                quota_engine,
+                panel,
+                buyer,
+                replace(
+                    _purchase(buyer, PurchaseType.RENEW, target=original.id),
+                    plan_snapshot=original.plan_snapshot,
+                ),
+                enabled=False,
+            )
+            assert not renewed.managed_traffic_cycle
+            assert panel.resets == 1
+            assert payload["userTraffic"]["usedTrafficBytes"] == 0
+    finally:
+        await panel.close()
+
+
+async def test_trial_conversion_uses_durable_initial_reset(quota_engine: AsyncEngine) -> None:
+    panel = _Panel()
+    try:
+        async with _buyer(quota_engine) as buyer:
+            trial = await _buy(
+                quota_engine, panel, buyer, _purchase(buyer, trial=True), enabled=True
+            )
+            assert not trial.managed_traffic_cycle
+            payload = panel.store[trial.remnawave_user_id]
+            payload["userTraffic"]["usedTrafficBytes"] = 9 * GB_TO_BYTES
+            order = _purchase(buyer)
+            purchased = await _buy(quota_engine, panel, buyer, order, enabled=True)
+            assert purchased.id != trial.id
+            assert purchased.remnawave_user_id == trial.remnawave_user_id
+            assert purchased.url == trial.url
+            assert purchased.traffic_cycle_next_at == purchased.traffic_cycle_anchor_at
+            assert purchased.managed_traffic_cycle
+            assert panel.resets == 0
+            assert await _run(quota_engine, panel, purchased.id) == "applied"
+            assert payload["userTraffic"]["usedTrafficBytes"] == 0
+            payload["userTraffic"]["usedTrafficBytes"] = 3 * GB_TO_BYTES
+            retry = await _buy(quota_engine, panel, buyer, order, enabled=True)
+            assert retry.id == purchased.id
+            assert await _run(quota_engine, panel, purchased.id) == "not_due"
+            assert panel.resets == 1
+            assert payload["userTraffic"]["usedTrafficBytes"] == 3 * GB_TO_BYTES
+    finally:
+        await panel.close()
+
+
+async def test_lapsed_renewal_starts_a_new_cycle(quota_engine: AsyncEngine) -> None:
+    panel = _Panel()
+    try:
+        async with _buyer(quota_engine) as buyer:
+            original = await _buy(quota_engine, panel, buyer, _purchase(buyer), enabled=True)
+            payload = panel.store[original.remnawave_user_id]
+            past = datetime_now() - timedelta(days=1)
+            payload["expireAt"] = past.isoformat()
+            payload["status"] = "EXPIRED"
+            payload["userTraffic"]["usedTrafficBytes"] = 100 * GB_TO_BYTES
+            async with AsyncSession(quota_engine) as session:
+                await session.execute(
+                    update(Subscription)
+                    .where(Subscription.id == original.id)
+                    .values(expire_at=past, status=SubscriptionStatus.EXPIRED)
+                )
+                await session.commit()
+            renewed = await _buy(
+                quota_engine,
+                panel,
+                buyer,
+                _purchase(buyer, PurchaseType.RENEW, target=original.id),
+                enabled=True,
+            )
+            assert renewed.traffic_cycle_anchor_at is not None
+            assert renewed.traffic_cycle_next_at == renewed.traffic_cycle_anchor_at
+            assert renewed.expire_at > datetime_now()
+            assert panel.resets == 0
+            assert await _run(quota_engine, panel, renewed.id) == "applied"
+            assert panel.resets == 1
+            assert payload["userTraffic"]["usedTrafficBytes"] == 0
+    finally:
+        await panel.close()
+
+
+async def test_early_renew_cannot_change_existing_quota(quota_engine: AsyncEngine) -> None:
+    panel = _Panel()
+    try:
+        async with _buyer(quota_engine) as buyer:
+            original = await _buy(quota_engine, panel, buyer, _purchase(buyer), enabled=True)
+            order = _purchase(buyer, PurchaseType.RENEW, target=original.id)
+            order = replace(order, plan_snapshot=replace(order.plan_snapshot, traffic_limit=200))
+            with pytest.raises(ValidationError, match="current period"):
+                await _buy(quota_engine, panel, buyer, order, enabled=True)
+            assert panel.store[original.remnawave_user_id]["trafficLimitBytes"] == 100 * GB_TO_BYTES
+            assert panel.resets == 0
+    finally:
+        await panel.close()

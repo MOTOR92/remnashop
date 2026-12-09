@@ -8,20 +8,22 @@ from remnapy import RemnawaveSDK
 from app.core.actor import Actor
 from app.core.config import AppConfig
 from app.core.db.uow import UnitOfWork
-from app.core.enums import PurchaseType
+from app.core.enums import PurchaseType, SubscriptionStatus
 from app.core.error_codes import ErrorCode
-from app.core.exceptions import PermissionDeniedError, ValidationError
+from app.core.exceptions import PermissionDeniedError, RetryableTaskError, ValidationError
 from app.core.ports import EventPublisher
 from app.core.security.permissions import Permission
 from app.core.usecase import UseCase
+from app.core.utils.time import datetime_now
 from app.modules.pricing import PricingRepository
 from app.modules.settings import SettingsRepository
 from app.modules.subscriptions.change_credit import ChangeCreditCalculator
 from app.modules.subscriptions.dto import PurchaseSubscriptionDto, SubscriptionDto
-from app.modules.subscriptions.eligibility import PurchaseEligibility
+from app.modules.subscriptions.eligibility import PurchaseEligibility, get_owned_target
 from app.modules.subscriptions.idempotency_repository import PurchaseIdempotencyRepository
 from app.modules.subscriptions.lifecycle import SubscriptionLifecycleService
 from app.modules.subscriptions.ports import RecurringPaymentCloser
+from app.modules.subscriptions.profile_guard import profile_guard
 from app.modules.subscriptions.repository import SubscriptionRepository
 from app.modules.subscriptions.usecases.purchase_subscription.change import ChangePurchase
 from app.modules.subscriptions.usecases.purchase_subscription.new import NewPurchase
@@ -113,14 +115,69 @@ class PurchaseSubscriptionUseCase(UseCase[PurchaseSubscriptionDto, SubscriptionD
         try:
             if data.purchase_type is PurchaseType.NEW:
                 return await self._new.run(actor, data)
-            if data.purchase_type is PurchaseType.RENEW:
-                return await self._renew.run(actor, data)
-            if data.purchase_type is PurchaseType.CHANGE:
-                return await self._change.run(actor, data)
-            raise NotImplementedError(f"purchase_type '{data.purchase_type}' not yet implemented")
+            return await self._guarded_target_purchase(actor, data)
         except BaseException:
             await self._release_idempotency_key_best_effort(data.idempotency_key, data.claim_token)
             raise
+
+    async def _guarded_target_purchase(
+        self, actor: Actor, data: PurchaseSubscriptionDto
+    ) -> SubscriptionDto:
+        if data.target_subscription_id is None:
+            return await self._target_purchase(actor, data)
+        async with self._uow:
+            target = await get_owned_target(
+                self._subscription_repository, data.target_subscription_id, data.user_id
+            )
+            live = await self._subscription_repository.find_by_remnawave_user_id(
+                target.remnawave_user_id
+            )
+            managed = target.managed_traffic_cycle or (
+                live is not None and live.managed_traffic_cycle
+            )
+        async with profile_guard(
+            self._subscription_repository.session,
+            target.remnawave_user_id,
+            managed=managed or data.plan_snapshot.traffic_reset_by_core,
+        ):
+            if managed:
+                async with self._uow:
+                    live = await self._subscription_repository.find_by_remnawave_user_id(
+                        target.remnawave_user_id
+                    )
+                    if data.idempotency_key is not None:
+                        existing_id = await self._idempotency.check_claim(
+                            data.idempotency_key, data.claim_token
+                        )
+                        if existing_id is not None:
+                            return await self._subscription_repository.get_by_id(existing_id)
+                    if live is not None and live.status is not SubscriptionStatus.DELETED:
+                        await self._assert_managed_purchase_ready(live, data)
+                data = replace(data, exact_days=True, reset_traffic=False)
+            return await self._target_purchase(actor, data)
+
+    async def _assert_managed_purchase_ready(
+        self, subscription: SubscriptionDto, data: PurchaseSubscriptionDto
+    ) -> None:
+        await self._subscription_repository.assert_no_pending_cycle_renewal(
+            subscription, except_key=data.idempotency_key
+        )
+        if (
+            data.purchase_type is PurchaseType.CHANGE
+            or (data.price_paid > 0 and subscription.expire_at <= datetime_now())
+        ) and await self._subscription_repository.has_open_cycle_reset(
+            subscription.remnawave_user_id
+        ):
+            raise RetryableTaskError("Previous quota reset requires reconciliation")
+
+    async def _target_purchase(
+        self, actor: Actor, data: PurchaseSubscriptionDto
+    ) -> SubscriptionDto:
+        if data.purchase_type is PurchaseType.RENEW:
+            return await self._renew.run(actor, data)
+        if data.purchase_type is PurchaseType.CHANGE:
+            return await self._change.run(actor, data)
+        raise NotImplementedError(f"purchase_type '{data.purchase_type}' not yet implemented")
 
     async def _claim_or_return_existing(
         self, key: str, purchase_type: PurchaseType

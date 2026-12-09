@@ -8,7 +8,7 @@ from uuid import uuid4
 from loguru import logger
 from remnapy import RemnawaveSDK
 from remnapy.enums import ErrorCode as RemnawaveErrorCode
-from remnapy.enums import UserStatus
+from remnapy.enums import TrafficLimitStrategy, UserStatus
 from remnapy.exceptions import ApiError as RemnawaveApiError
 from remnapy.exceptions import NotFoundError as RemnawaveNotFoundError
 from remnapy.models import (
@@ -23,7 +23,7 @@ from remnapy.models import (
 from app.core.constants import GB_TO_BYTES, INT32_MAX, INT64_MAX, MB_TO_BYTES, WEB_PREFIX
 from app.core.db.uow import UnitOfWork
 from app.core.enums import AddOnType, SubscriptionStatus
-from app.core.utils.time import datetime_now
+from app.core.utils.time import datetime_now, truncate_to_ms
 from app.modules.settings import GraceSettingsDto
 from app.modules.subscriptions.credit import traffic_left_share
 from app.modules.subscriptions.dto import (
@@ -115,7 +115,7 @@ def panel_user_from_row(
                     else None
                 ),
                 "traffic_limit_bytes": subscription.effective_traffic_limit * GB_TO_BYTES,
-                "traffic_limit_strategy": subscription.traffic_limit_strategy,
+                "traffic_limit_strategy": subscription.panel_traffic_limit_strategy,
                 "hwid_device_limit": subscription.effective_device_limit,
                 "active_internal_squads": subscription.internal_squads or None,
                 "external_squad_uuid": subscription.external_squad,
@@ -163,7 +163,11 @@ def configure_for_renewal(
         traffic_limit_bytes=(plan.traffic_limit and plan.traffic_limit + traffic_bonus)
         * GB_TO_BYTES,
         hwid_device_limit=plan.device_limit and plan.device_limit + device_bonus,
-        traffic_limit_strategy=plan.traffic_limit_strategy,
+        traffic_limit_strategy=(
+            TrafficLimitStrategy.NO_RESET
+            if subscription.managed_traffic_cycle
+            else plan.traffic_limit_strategy
+        ),
         active_internal_squads=plan.internal_squads or None,
         external_squad_uuid=plan.external_squad,
     )
@@ -178,8 +182,16 @@ def grace_panel_update(
     fields: dict[str, Any] = {
         "status": UserStatus.ACTIVE,
         "expire_at": grace_until,
-        "traffic_limit_bytes": settings.traffic_limit_mb * MB_TO_BYTES,
-        "traffic_limit_strategy": settings.traffic_limit_strategy,
+        "traffic_limit_bytes": (
+            subscription.grace_traffic_limit_bytes
+            if subscription.grace_traffic_limit_bytes is not None
+            else settings.traffic_limit_mb * MB_TO_BYTES
+        ),
+        "traffic_limit_strategy": (
+            TrafficLimitStrategy.NO_RESET
+            if subscription.managed_traffic_cycle
+            else settings.traffic_limit_strategy
+        ),
         "hwid_device_limit": subscription.effective_device_limit,
         "active_internal_squads": settings.internal_squads or None,
     }
@@ -194,6 +206,20 @@ def grace_panel_update(
 # what the panel says about the request itself; anything else (auth, rate limit,
 # outage) may pass on a retry
 _REFUSAL_STATUSES: Final[frozenset[int]] = frozenset({400, 404, 409, 422})
+
+
+def matches_paid_cycle(subscription: SubscriptionDto, panel: UserResponseDto) -> bool:
+    return (
+        panel.id == subscription.remnawave_user_id
+        and truncate_to_ms(panel.expire_at) == truncate_to_ms(subscription.expire_at)
+        and panel.traffic_limit_bytes == subscription.effective_traffic_limit * GB_TO_BYTES
+        and panel.traffic_limit_strategy == subscription.panel_traffic_limit_strategy
+        and (panel.hwid_device_limit or 0) == subscription.effective_device_limit
+        and {s.uuid for s in panel.active_internal_squads} == set(subscription.internal_squads)
+        and panel.external_squad_uuid == subscription.external_squad
+        and panel.tag == subscription.tag
+        and panel.subscription_url == subscription.url
+    )
 
 
 def panel_user_gone(error: Exception) -> bool:
@@ -278,7 +304,7 @@ def restore(
         expire_at=subscription.expire_at if subscription.expire_at > datetime_now() else None,
         traffic_limit_bytes=subscription.effective_traffic_limit * GB_TO_BYTES,
         hwid_device_limit=subscription.effective_device_limit,
-        traffic_limit_strategy=subscription.traffic_limit_strategy,
+        traffic_limit_strategy=subscription.panel_traffic_limit_strategy,
         # left out when empty, the panel keeps its own; out of grace those are grace's
         active_internal_squads=(
             subscription.internal_squads
@@ -319,6 +345,10 @@ def subscription_row(
     status: SubscriptionStatus = SubscriptionStatus.ACTIVE,
     term_anchor_day: Optional[int] = None,
     replaced_paid: bool = False,
+    cycle_anchor_at: Optional[datetime] = None,
+    cycle_period_days: Optional[int] = None,
+    cycle_next_at: Optional[datetime] = None,
+    cycle_last_reset_at: Optional[datetime] = None,
 ) -> CreateSubscriptionDto:
     plan = data.plan_snapshot
     return CreateSubscriptionDto(
@@ -338,6 +368,10 @@ def subscription_row(
         panel_created_at=panel_user.created_at,
         term_anchor_day=term_anchor_day,
         replaced_paid=replaced_paid,
+        traffic_cycle_anchor_at=cycle_anchor_at,
+        traffic_cycle_period_days=cycle_period_days,
+        traffic_cycle_next_at=cycle_next_at,
+        traffic_cycle_last_reset_at=cycle_last_reset_at,
     )
 
 
@@ -352,7 +386,7 @@ async def reset_traffic_if_paid(
 ) -> SubscriptionDto:
     """`pace_of`, the renewed subscription as it was before, when the plan change credit
     counts traffic: how far its traffic ran ahead of time carries over the reset."""
-    if not data.reset_traffic:
+    if not data.reset_traffic or subscription.managed_traffic_cycle:
         return subscription
     pace = (
         await _pace_before_reset(sdk, lifecycle, uow, data, pace_of)

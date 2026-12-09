@@ -1,8 +1,11 @@
 from contextlib import suppress
+from dataclasses import replace
 from datetime import datetime
+from typing import Optional
 
 from loguru import logger
 from remnapy import RemnawaveSDK
+from remnapy.enums import TrafficLimitStrategy
 
 from app.core.actor import Actor
 from app.core.config import AppConfig
@@ -26,9 +29,11 @@ from app.modules.subscriptions.panel import (
     revert_panel_to_owner,
     subscription_row,
 )
+from app.modules.subscriptions.profile_guard import profile_guard
 from app.modules.subscriptions.repository import SubscriptionRepository
+from app.modules.subscriptions.traffic_grid import core_period_for, next_point
 from app.modules.subscriptions.unlimited import expiry_after, term_anchor, term_days
-from app.modules.users import UserRepository
+from app.modules.users import UserDto, UserRepository
 
 
 class _AlreadyProvisionedError(Exception):
@@ -83,7 +88,22 @@ class NewPurchase:
                     f"User '{data.user_id}' not found", code=ErrorCode.USER_NOT_FOUND
                 )
         if active_trial is not None:
-            return await self._upgrade_trial_in_place(actor, data, active_trial)
+            async with profile_guard(
+                self._subscription_repository.session,
+                active_trial.remnawave_user_id,
+            ):
+                async with self._uow:
+                    current = await self._subscription_repository.get_by_id(active_trial.id)
+                    if (
+                        current.status is SubscriptionStatus.DELETED
+                        or not current.is_trial
+                        or current.user_id != data.user_id
+                    ):
+                        raise SupersededError(
+                            "Trial changed before purchase",
+                            code=ErrorCode.PURCHASE_SUPERSEDED,
+                        )
+                return await self._upgrade_trial_in_place(actor, data, current)
 
         # Unlocked pre-check so a purchase that's deterministically over the cap
         # never mints a panel user; the locked re-check below closes the race.
@@ -92,12 +112,32 @@ class NewPurchase:
                 data.user_id, pending=await self._open_orders(data)
             )
 
+        return await self._create_new_profile(actor, data, buyer)
+
+    def _cycle_terms(
+        self, data: PurchaseSubscriptionDto
+    ) -> tuple[PurchaseSubscriptionDto, Optional[int]]:
+        period = core_period_for(data.plan_snapshot)
+        if period is not None and data.duration_days <= 0:
+            raise ValidationError(
+                "Core monthly reset requires a finite subscription term",
+                code=ErrorCode.PLAN_NOT_AVAILABLE,
+            )
+        return (replace(data, exact_days=True) if period is not None else data), period
+
+    async def _create_new_profile(
+        self, actor: Actor, data: PurchaseSubscriptionDto, buyer: UserDto
+    ) -> SubscriptionDto:
         now = datetime_now()
+        plan = data.plan_snapshot
+        data, period = self._cycle_terms(data)
         expire_at = expiry_after(now, data.duration_days, exact_days=data.exact_days)
         anchor_day = term_anchor(now, data.duration_days, exact_days=data.exact_days)
-        plan = data.plan_snapshot
+        request = new_panel_user(buyer, plan, expire_at, self._prefix)
         panel_user = await self._remnawave_sdk.users.create_user(
-            new_panel_user(buyer, plan, expire_at, self._prefix)
+            request.model_copy(update={"traffic_limit_strategy": TrafficLimitStrategy.NO_RESET})
+            if period is not None
+            else request
         )
 
         late_trials: list[SubscriptionDto] = []
@@ -123,7 +163,14 @@ class NewPurchase:
                         data.user_id, lock=True, pending=await self._open_orders(data)
                     )
                 subscription = await self._subscription_repository.create(
-                    subscription_row(data, panel_user, term_anchor_day=anchor_day)
+                    subscription_row(
+                        data,
+                        panel_user,
+                        term_anchor_day=anchor_day,
+                        cycle_anchor_at=now if period is not None else None,
+                        cycle_period_days=period,
+                        cycle_next_at=next_point(now, period, now) if period is not None else None,
+                    )
                 )
                 await self._finish(actor, data, subscription, now=now, expire_at=expire_at)
         except _AlreadyProvisionedError as done:
@@ -184,12 +231,16 @@ class NewPurchase:
         # create_user/delete_user here. Enabled too: a trial paused or disabled
         # is still replaced by a subscription the customer has paid for
         now = datetime_now()
+        plan = data.plan_snapshot
+        data, period = self._cycle_terms(data)
         expire_at = expiry_after(now, data.duration_days, exact_days=data.exact_days)
         anchor_day = term_anchor(now, data.duration_days, exact_days=data.exact_days)
-        plan = data.plan_snapshot
-        panel_user = await self._remnawave_sdk.users.update_user(
-            configure_for_plan(trial.remnawave_user_id, plan, expire_at, enable=True)
-        )
+        request = configure_for_plan(trial.remnawave_user_id, plan, expire_at, enable=True)
+        if period is not None:
+            request = request.model_copy(
+                update={"traffic_limit_strategy": TrafficLimitStrategy.NO_RESET}
+            )
+        panel_user = await self._remnawave_sdk.users.update_user(request)
 
         try:
             async with self._uow:
@@ -208,9 +259,7 @@ class NewPurchase:
                     # an addon grant pushed the trial's limits over this plan's meanwhile, or
                     # the expiry rule switched it off; both hold this lock while they write
                     # the row, so redo ours
-                    panel_user = await self._remnawave_sdk.users.update_user(
-                        configure_for_plan(trial.remnawave_user_id, plan, expire_at, enable=True)
-                    )
+                    panel_user = await self._remnawave_sdk.users.update_user(request)
                 await self._subscription_repository.mark_deleted(trial.id)
                 subscription = await self._subscription_repository.create(
                     subscription_row(
@@ -218,6 +267,9 @@ class NewPurchase:
                         panel_user,
                         status=SubscriptionStatus(panel_user.status),
                         term_anchor_day=anchor_day,
+                        cycle_anchor_at=now if period is not None else None,
+                        cycle_period_days=period,
+                        cycle_next_at=now if period is not None else None,
                     )
                 )
                 await self._finish(actor, data, subscription, now=now, expire_at=expire_at)
