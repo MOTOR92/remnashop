@@ -85,7 +85,26 @@ def quote_price(
     final_price = apply_markup(plan_price, rate, method_markup_percent)
     method_base_price = apply_markup(base_price, rate, method_markup_percent)
 
+    monthly = next(
+        (
+            duration
+            for duration in plan.sellable_durations()
+            if duration.days == 30 and duration.base_price > 0
+        ),
+        None,
+    )
+    monthly_price = (
+        apply_markup(
+            price_for(monthly.base_price, monthly.overrides, currency, rates),
+            rate,
+            user.markup_percent,
+        )
+        if monthly is not None
+        else None
+    )
+
     return PriceQuote(
+        change_credit_monthly_price=monthly_price,
         base_price=base_price,
         discount_percent=discount_percent,
         discount_source=discount_source,

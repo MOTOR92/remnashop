@@ -3,7 +3,12 @@ from decimal import Decimal
 from typing import Optional
 
 from app.core.enums import CreditSegmentKind, Currency
-from app.modules.subscriptions.credit import remaining_term_credit, traffic_pace, unlimited_credit
+from app.modules.subscriptions.credit import (
+    periodic_remaining_credit,
+    remaining_term_credit,
+    traffic_pace,
+    unlimited_credit,
+)
 from app.modules.subscriptions.dto import CreditSegmentDto
 
 _NOW = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -185,3 +190,46 @@ def test_without_a_reset_on_record_the_running_term_starts_the_counter() -> None
     legacy = _segment("300", starts=-10, days=30)
 
     assert _pace(legacy, expire_in=20, traffic_left="0.05") == Decimal("0.05") * 3 / 2
+
+
+def test_periodic_credit_does_not_discount_future_paid_periods() -> None:
+    term = _segment("900", starts=-10, days=90)
+    result = periodic_remaining_credit(
+        [term],
+        now=_NOW,
+        expire_at=_NOW + 80 * _DAY,
+        period_start=_NOW - 10 * _DAY,
+        period_end=_NOW + 20 * _DAY,
+        traffic_left=Decimal("0.2"),
+        convert=_same,
+    )
+    assert result == Decimal("660")
+
+
+def test_exhausted_current_period_still_credits_future_funding() -> None:
+    current = _segment("300", starts=-10, days=30)
+    future = _segment("400", starts=20, days=60)
+    result = periodic_remaining_credit(
+        [current, future],
+        now=_NOW,
+        expire_at=_NOW + 80 * _DAY,
+        period_start=_NOW - 10 * _DAY,
+        period_end=_NOW + 20 * _DAY,
+        traffic_left=Decimal(0),
+        convert=_same,
+    )
+    assert result == Decimal("400")
+
+
+def test_periodic_credit_only_charges_the_limiting_resource() -> None:
+    term = _segment("300", starts=-10, days=30)
+    result = periodic_remaining_credit(
+        [term],
+        now=_NOW,
+        expire_at=_NOW + 20 * _DAY,
+        period_start=_NOW - 10 * _DAY,
+        period_end=_NOW + 20 * _DAY,
+        traffic_left=Decimal("0.9"),
+        convert=_same,
+    )
+    assert result == Decimal("200")

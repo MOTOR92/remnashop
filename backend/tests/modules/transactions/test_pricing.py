@@ -595,3 +595,11 @@ def test_quote_price_within_limit_applies_the_plan_discount() -> None:
     )
     assert quote.plan_discount_percent == 20
     assert quote.final_price == Decimal("360")
+
+
+def test_change_reference_price_is_monthly_not_discounted_long_term() -> None:
+    plan = _plan(base_price=Decimal("300"))
+    plan.durations.append(PlanDurationDto(id=2, days=90, base_price=Decimal("720")))
+    quote = quote_price(plan, 90, Currency.RUB, _user(personal_discount=20), _rates())
+    assert quote.final_price == Decimal("576")
+    assert quote.change_credit_monthly_price == Decimal("300")

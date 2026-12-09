@@ -4,6 +4,7 @@ import pytest
 from remnapy.enums import TrafficLimitStrategy
 
 from app.modules.subscriptions import next_traffic_reset
+from app.modules.subscriptions.traffic_reset import current_traffic_period
 
 _NOW = datetime(2026, 11, 12, 15, 30, tzinfo=timezone.utc)  # a Thursday
 
@@ -37,3 +38,21 @@ def test_next_traffic_reset(
     strategy: TrafficLimitStrategy, created: object, expected: object
 ) -> None:
     assert next_traffic_reset(strategy, created, _NOW) == expected  # type: ignore[arg-type]
+
+
+def test_current_rolling_window_follows_month_end() -> None:
+    created = datetime(2026, 1, 31, 12, tzinfo=timezone.utc)
+    now = datetime(2026, 3, 10, tzinfo=timezone.utc)
+    assert current_traffic_period(TrafficLimitStrategy.MONTH_ROLLING, created, None, now) == (
+        datetime(2026, 2, 28, tzinfo=timezone.utc),
+        datetime(2026, 3, 31, tzinfo=timezone.utc),
+    )
+
+
+def test_current_window_starts_at_a_later_observed_reset() -> None:
+    created = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    reset = datetime(2026, 11, 10, tzinfo=timezone.utc)
+    assert current_traffic_period(TrafficLimitStrategy.MONTH, created, reset, _NOW) == (
+        reset,
+        datetime(2026, 12, 1, tzinfo=timezone.utc),
+    )

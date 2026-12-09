@@ -106,3 +106,11 @@ def test_snapshot_taken_before_translations_shows_its_name() -> None:
     del data["names"]
 
     assert PlanSnapshot.from_json(data).display_name(Locale.RU) == data["name"]
+
+
+def test_change_reference_price_survives_snapshot_serialization() -> None:
+    snapshot = make_plan_snapshot(change_credit_monthly_price=Decimal("300.00"))
+    assert PlanSnapshot.from_json(snapshot.to_json()) == snapshot
+    old = snapshot.to_json()
+    old.pop("change_credit_monthly_price")
+    assert PlanSnapshot.from_json(old).change_credit_monthly_price is None

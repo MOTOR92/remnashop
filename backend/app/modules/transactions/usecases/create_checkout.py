@@ -488,6 +488,11 @@ class CreateCheckoutUseCase(UseCase[CreateCheckoutDto, CheckoutResultDto, UserDt
                     price_paid=quote.plan_price,
                     currency=terms.currency,
                     duration_days=data.duration_days,
+                    change_credit_monthly_price=(
+                        quote.change_credit_monthly_price
+                        if data.purchase_type is PurchaseType.CHANGE
+                        else None
+                    ),
                 ),
                 duration_days=data.duration_days,
                 currency=terms.currency,

@@ -15,6 +15,7 @@ from app.core.enums import (
     PaymentMethodKind,
     PlanAvailability,
     PlanType,
+    PurchaseType,
     TransactionStatus,
 )
 from app.core.error_codes import ErrorCode
@@ -483,3 +484,58 @@ async def test_quote_drops_the_plan_discount_after_the_limit(
 
     await transaction_repository.mark_status(bought.id, TransactionStatus.REFUNDED)
     assert (await quote_use_case(actor, _quote_dto(plan))).plan_discount_percent == 30
+
+
+async def test_fixed_term_change_uses_monthly_rate_for_a_longer_term(
+    quote_use_case: QuoteCheckoutUseCase,
+    checkout_use_case: CreateCheckoutUseCase,
+    _active_yookassa: None,
+    actor: UserDto,
+    plan: PlanDto,
+    plan_repository: PlanRepository,
+    subscription_repository: SubscriptionRepository,
+    transaction_repository: TransactionRepository,
+    remnawave_store: FakeUserStore,
+) -> None:
+    await plan_repository.set_durations(
+        plan.id,
+        [
+            SetPlanDurationDto(days=30, order_index=0, base_price=Decimal("500")),
+            SetPlanDurationDto(days=90, order_index=1, base_price=Decimal("1000")),
+        ],
+    )
+    target_id = await _seed_subscription(
+        subscription_repository,
+        user_id=actor.id,
+        remnawave_user_id=820_390,
+        plan_id=plan.id + 1,
+    )
+    remnawave_store[820_390] = _user_payload(
+        user_id=820_390,
+        username="quote-monthly-rate",
+        expire_at=datetime_now() + timedelta(days=30),
+    )
+    quote = await quote_use_case(
+        actor,
+        QuoteCheckoutDto(
+            plan_id=plan.id,
+            duration_days=90,
+            currency=Currency.RUB,
+            change_subscription_id=target_id,
+        ),
+    )
+    assert quote.final_price == Decimal("1000")
+    assert quote.change_credit_days in (29, 30)
+    assert quote.change_credit_monthly_price == Decimal("500")
+    result = await checkout_use_case(
+        actor,
+        replace(
+            _checkout_dto(actor, plan),
+            duration_days=90,
+            purchase_type=PurchaseType.CHANGE,
+            target_subscription_id=target_id,
+        ),
+    )
+    order = await transaction_repository.get_by_id(result.order_id)
+    assert order.plan_snapshot.change_credit_monthly_price == Decimal("500")
+    assert order.final_price == quote.final_price

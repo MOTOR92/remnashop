@@ -298,6 +298,7 @@ class ChangePurchase:
             currency=data.currency,
             list_price=data.base_price if data.base_price is not None else data.price_paid,
             duration_days=data.duration_days,
+            monthly_price=data.plan_snapshot.change_credit_monthly_price,
             now=now,
         )
         term_end = expiry_after(now, data.duration_days, exact_days=data.exact_days)

@@ -3,8 +3,9 @@ from decimal import Decimal
 from typing import Optional
 
 from remnapy import RemnawaveSDK
+from remnapy.enums import TrafficLimitStrategy
 
-from app.core.constants import ZERO_AMOUNT
+from app.core.constants import GB_TO_BYTES, ZERO_AMOUNT
 from app.core.db.uow import UnitOfWork
 from app.core.enums import Currency
 from app.core.utils.money import round_cents
@@ -12,6 +13,7 @@ from app.core.utils.time import datetime_now
 from app.modules.pricing import PricingRepository
 from app.modules.settings import SettingsRepository
 from app.modules.subscriptions.credit import (
+    periodic_remaining_credit,
     remaining_term_credit,
     traffic_left_share,
     traffic_pace,
@@ -19,6 +21,7 @@ from app.modules.subscriptions.credit import (
 )
 from app.modules.subscriptions.dto import SubscriptionDto
 from app.modules.subscriptions.lifecycle import SubscriptionLifecycleService
+from app.modules.subscriptions.traffic_reset import current_traffic_period
 from app.modules.subscriptions.unlimited import is_unlimited_expiry
 
 
@@ -48,16 +51,20 @@ class ChangeCreditCalculator:
         list_price: Decimal,
         duration_days: int,
         now: datetime,
+        monthly_price: Optional[Decimal] = None,
     ) -> tuple[Decimal, int]:
-        """The credit in `currency` and the days it buys. Divided by the list price:
-        at the discounted rate a 90%-off checkout would buy 10x the credit days."""
+        """Unused funding and the days it buys at the captured, undiscounted rate."""
         async with self._uow:
             shop = await self._settings_repository.get_shop_settings()
             segments = await self._lifecycle_service.credit_segments(old.id)
             rates = await self._pricing_repository.get_rate_table()
         if not shop.plan_change_credit_enabled or duration_days <= 0:
             return ZERO_AMOUNT, 0
-        daily_rate_new = list_price / Decimal(duration_days)
+        daily_rate_new = (
+            monthly_price / Decimal(30)
+            if monthly_price is not None and monthly_price > 0
+            else list_price / Decimal(duration_days)
+        )
         # an unlimited term has no remaining days to credit
         if daily_rate_new <= 0 or old.is_trial or is_unlimited_expiry(old.expire_at):
             return ZERO_AMOUNT, 0
@@ -67,11 +74,29 @@ class ChangeCreditCalculator:
 
         credit = remaining_term_credit(segments, now=now, expire_at=old.expire_at, convert=convert)
         if credit > 0 and shop.plan_change_traffic_cap_enabled:
-            traffic_left = await self._traffic_left(old)
-            if traffic_left is not None:
-                credit *= traffic_pace(
-                    segments, now=now, expire_at=old.expire_at, traffic_left=traffic_left
+            if old.traffic_limit_strategy is TrafficLimitStrategy.NO_RESET:
+                traffic_left = await self._traffic_left(old)
+                if traffic_left is not None:
+                    credit *= traffic_pace(
+                        segments, now=now, expire_at=old.expire_at, traffic_left=traffic_left
+                    )
+            elif old.effective_traffic_limit > 0 and old.expire_at > now:
+                panel = await self._remnawave_sdk.users.get_user_by_id(old.remnawave_user_id)
+                window = current_traffic_period(
+                    old.traffic_limit_strategy, panel.created_at, panel.last_traffic_reset_at, now
                 )
+                if window is not None:
+                    cap = old.effective_traffic_limit * GB_TO_BYTES
+                    remaining = Decimal(max(0, cap - int(panel.used_traffic_bytes))) / Decimal(cap)
+                    credit = periodic_remaining_credit(
+                        segments,
+                        now=now,
+                        expire_at=old.expire_at,
+                        period_start=window[0],
+                        period_end=window[1],
+                        traffic_left=remaining,
+                        convert=convert,
+                    )
         return credit, int(credit / daily_rate_new)
 
     async def unlimited_credit(self, old: SubscriptionDto, currency: Currency) -> Decimal:

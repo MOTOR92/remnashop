@@ -29,3 +29,31 @@ def next_traffic_reset(
             year, month = divmod(year * 12 + month, 12)
             month += 1
     return None
+
+
+def current_traffic_period(
+    strategy: TrafficLimitStrategy,
+    created_at: datetime,
+    last_reset_at: Optional[datetime],
+    now: datetime,
+) -> Optional[tuple[datetime, datetime]]:
+    """The native counter's current scheduled window, clipped to its actual reset."""
+    now = now.astimezone(TIMEZONE)
+    created_at = created_at.astimezone(TIMEZONE)
+    end = next_traffic_reset(strategy, created_at, now)
+    if end is None:
+        return None
+    if strategy is TrafficLimitStrategy.DAY:
+        start = end - timedelta(days=1)
+    elif strategy is TrafficLimitStrategy.WEEK:
+        start = end - timedelta(days=7)
+    else:
+        previous_month = end.replace(day=1) - timedelta(days=1)
+        day = (
+            min(created_at.day, previous_month.day)
+            if strategy is TrafficLimitStrategy.MONTH_ROLLING
+            else 1
+        )
+        start = previous_month.replace(day=day)
+    start = max(start, created_at, last_reset_at or created_at)
+    return (start, end) if start <= now < end else None
