@@ -419,6 +419,7 @@ async def update_grace_settings(
         actor,
         UpdateGraceSettingsDto(
             enabled=payload.enabled,
+            traffic_grace_enabled=payload.traffic_grace_enabled,
             internal_squads=payload.internal_squads,
             external_squad=payload.external_squad,
             traffic_limit_mb=payload.traffic_limit_mb,

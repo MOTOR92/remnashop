@@ -161,6 +161,7 @@ class SubscriptionGraceStartedEvent(UserEvent):
     # ISO 8601, as event payloads carry dates
     grace_until: str
     traffic_limit_mb: int
+    reason: Literal["EXPIRED", "LIMITED"] = "EXPIRED"
 
 
 @dataclass(frozen=True, kw_only=True)

@@ -30,6 +30,7 @@ def grace_entry_allowed(
 ) -> bool:
     return (
         settings.enabled
+        and subscription.expire_at <= now
         and (
             subscription.status is SubscriptionStatus.EXPIRED
             # a lost expiry webhook leaves the row ACTIVE or LIMITED past its expiry

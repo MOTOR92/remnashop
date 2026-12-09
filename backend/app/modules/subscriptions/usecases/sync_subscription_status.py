@@ -26,6 +26,7 @@ from app.modules.subscriptions.lifecycle import SubscriptionLifecycleService
 from app.modules.subscriptions.panel import restore
 from app.modules.subscriptions.panel_config import changed_config_fields, config_update
 from app.modules.subscriptions.repository import SubscriptionRepository
+from app.modules.subscriptions.traffic_grace import commercial_status
 
 
 class SyncSubscriptionStatusUseCase(UseCase[SyncSubscriptionStatusDto, Optional[SubscriptionDto]]):
@@ -76,18 +77,46 @@ class SyncSubscriptionStatusUseCase(UseCase[SyncSubscriptionStatusDto, Optional[
             elif _awaits_restore(subscription, data):
                 return await self._sync_awaiting_restore(subscription, data)
 
-            subscription = await self._sync_status(subscription, data)
-            if subscription.status is SubscriptionStatus.DELETED:
-                return subscription
-            if left_grace is not None:
-                # only the expiry and status are the panel's: its config is still grace's
-                subscription = await self._sync_url(subscription, data)
-            elif data.config is not None:
-                subscription = await self._sync_config(subscription, data.config, data.source)
+            subscription = await self._sync_paid_config(subscription, data, left_grace)
 
-        if left_grace is not None:
+        if left_grace is not None and subscription.status is not SubscriptionStatus.DELETED:
             await self._push_out_of_grace(subscription, left_grace)
         return subscription
+
+    async def _sync_paid_config(
+        self,
+        subscription: SubscriptionDto,
+        data: SyncSubscriptionStatusDto,
+        left_grace: Optional[GraceSettingsDto],
+    ) -> SubscriptionDto:
+        if (
+            subscription.status is not SubscriptionStatus.DELETED
+            and await self._is_traffic_grace_echo(subscription, data)
+        ):
+            return subscription
+        subscription = await self._sync_status(subscription, data)
+        if subscription.status is SubscriptionStatus.DELETED:
+            return subscription
+        if left_grace is not None:
+            subscription = await self._sync_url(subscription, data)
+        elif data.config is not None:
+            subscription = await self._sync_config(subscription, data.config, data.source)
+        return subscription
+
+    async def _is_traffic_grace_echo(
+        self,
+        subscription: SubscriptionDto,
+        data: SyncSubscriptionStatusDto,
+    ) -> bool:
+        return (
+            subscription.grace_until is None
+            and data.status is not SubscriptionStatus.DELETED
+            and data.expire_at is not None
+            and truncate_to_ms(data.expire_at) != truncate_to_ms(subscription.expire_at)
+            and await self._subscription_repository.is_traffic_grace_echo(
+                subscription.remnawave_user_id, truncate_to_ms(data.expire_at)
+            )
+        )
 
     async def _sync_awaiting_restore(
         self, subscription: SubscriptionDto, data: SyncSubscriptionStatusDto
@@ -133,11 +162,18 @@ class SyncSubscriptionStatusUseCase(UseCase[SyncSubscriptionStatusDto, Optional[
     ) -> SubscriptionDto:
         """In grace the panel user runs ACTIVE on the grace config while the row stays
         EXPIRED: only a switch-off in the panel, or its undoing, is the row's."""
-        target = (
-            SubscriptionStatus.DISABLED
-            if data.status is SubscriptionStatus.DISABLED
-            else SubscriptionStatus.EXPIRED
-        )
+        if subscription.grace_reason == "LIMITED":
+            target = (
+                SubscriptionStatus.DISABLED
+                if SubscriptionStatus.DISABLED in (subscription.status, data.status)
+                else commercial_status(subscription, datetime_now())
+            )
+        else:
+            target = (
+                SubscriptionStatus.DISABLED
+                if data.status is SubscriptionStatus.DISABLED
+                else SubscriptionStatus.EXPIRED
+            )
         if subscription.status is target:
             return subscription
         old_status = subscription.status
@@ -234,6 +270,10 @@ def _leaves_grace(subscription: SubscriptionDto, data: SyncSubscriptionStatusDto
     """A deletion, or an admin moving the panel's date off the grace end: the
     panel's terms are real again."""
     assert subscription.grace_until is not None
+    if subscription.grace_reason == "LIMITED":
+        # A delayed normal-config webhook is not a paid renewal. The native
+        # purchase lifecycle and verified grace exit clear this claim explicitly.
+        return data.status is SubscriptionStatus.DELETED
     return data.status is SubscriptionStatus.DELETED or (
         data.expire_at is not None
         and truncate_to_ms(data.expire_at) != truncate_to_ms(subscription.grace_until)

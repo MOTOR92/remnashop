@@ -35,6 +35,7 @@ export function GraceSettingsSection() {
   const canManage = usePermissions().includes("GRACE_SETTINGS_MANAGE");
   const [state, , setData] = useAsyncResource(getGraceSettings);
   const [enabled, setEnabled] = useState(false);
+  const [limitedEnabled, setLimitedEnabled] = useState(false);
   const [squads, setSquads] = useState<Pick<GraceSettings, "internal_squads" | "external_squad">>({
     internal_squads: [],
     external_squad: null,
@@ -50,6 +51,7 @@ export function GraceSettingsSection() {
     if (state.kind !== "ready") return;
     const split = splitTraffic(state.data.traffic_limit_mb);
     setEnabled(state.data.enabled);
+    setLimitedEnabled(state.data.traffic_grace_enabled ?? false);
     setSquads({ internal_squads: state.data.internal_squads, external_squad: state.data.external_squad });
     setTraffic(split.value);
     setUnit(split.unit);
@@ -69,6 +71,7 @@ export function GraceSettingsSection() {
     try {
       const settings = await updateGraceSettings({
         enabled,
+        traffic_grace_enabled: limitedEnabled,
         internal_squads: squads.internal_squads,
         external_squad: squads.external_squad,
         traffic_limit_mb: trafficMb,
@@ -89,6 +92,7 @@ export function GraceSettingsSection() {
   const dirty =
     saved !== null &&
     (enabled !== saved.enabled ||
+      limitedEnabled !== (saved.traffic_grace_enabled ?? false) ||
       squads.internal_squads.join() !== saved.internal_squads.join() ||
       squads.external_squad !== saved.external_squad ||
       trafficMb !== saved.traffic_limit_mb ||
@@ -126,6 +130,11 @@ export function GraceSettingsSection() {
           <fieldset disabled={!canManage} className="contents">
             <div className={`transition-opacity ${enabled ? "" : "opacity-45"}`}>
               <SectionFields>
+                <Field label={t("settings.grace.limitedLabel")} info={t("settings.grace.limitedHint")}>
+                  <StatusSwitch checked={limitedEnabled} onChange={setLimitedEnabled}
+                    saved={state.data.traffic_grace_enabled ?? false} disabled={!canManage}
+                    label={t(limitedEnabled ? "settings.grace.status.enabled" : "settings.grace.status.disabled")} />
+                </Field>
                 <PlanSquadsField
                   value={squads}
                   onChange={setSquads}

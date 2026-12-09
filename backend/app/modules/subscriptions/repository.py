@@ -1,6 +1,7 @@
 from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import Any, Final, Literal, Optional, cast
+from uuid import UUID
 
 from sqlalchemy import (
     ColumnElement,
@@ -120,6 +121,14 @@ class SubscriptionRepository:
             replaced_paid=row.replaced_paid,
             paused_by_channel_leave=row.paused_by_channel_leave,
             grace_until=row.grace_until,
+            limited_grace_limit_bytes=row.limited_grace_limit_bytes,
+            traffic_grace_claimed_at=row.traffic_grace_claimed_at,
+            traffic_grace_last_until=row.traffic_grace_last_until,
+            grace_traffic_squads=row.grace_traffic_squads,
+            grace_traffic_external_squad=row.grace_traffic_external_squad,
+            grace_traffic_tag=row.grace_traffic_tag,
+            grace_traffic_budget_mb=row.grace_traffic_budget_mb,
+            grace_traffic_paid_limit_bytes=row.grace_traffic_paid_limit_bytes,
             grace_started_at=row.grace_started_at,
             grace_ended_at=row.grace_ended_at,
             panel_restore_due_at=row.panel_restore_due_at,
@@ -556,6 +565,7 @@ class SubscriptionRepository:
         row.status = state.status
         row.grace_until = state.grace_until
         row.grace_ended_at = state.grace_ended_at
+        self._clear_traffic_grace(row)
         row.grace_started_at = None
 
         await self.session.flush()
@@ -602,11 +612,85 @@ class SubscriptionRepository:
         entitlements_by_subscription = await self._load_entitlements([row.id])
         return self._to_dto(row, entitlements_by_subscription.get(row.id, []))
 
+    @staticmethod
+    def _clear_traffic_grace(row: Subscription) -> None:
+        row.limited_grace_limit_bytes = None
+        row.grace_traffic_squads = None
+        row.grace_traffic_external_squad = None
+        row.grace_traffic_tag = None
+        row.grace_traffic_budget_mb = None
+        row.grace_traffic_paid_limit_bytes = None
+
+    async def last_traffic_grace_claim(self, panel_id: int) -> Optional[datetime]:
+        return await self.session.scalar(
+            select(func.max(Subscription.traffic_grace_claimed_at)).where(
+                Subscription.remnawave_user_id == panel_id
+            )
+        )
+
+    async def is_traffic_grace_echo(self, panel_id: int, expiry: datetime) -> bool:
+        return bool(
+            await self.session.scalar(
+                select(func.count())
+                .select_from(Subscription)
+                .where(
+                    Subscription.remnawave_user_id == panel_id,
+                    Subscription.traffic_grace_last_until == expiry,
+                )
+            )
+        )
+
+    async def finish_traffic_grace(
+        self, subscription_id: int, status: SubscriptionStatus
+    ) -> SubscriptionDto:
+        row = await self._get_or_raise(subscription_id)
+        # Keep the term-grace marker separate from a live paid period's reserve.
+        if status is SubscriptionStatus.EXPIRED:
+            row.grace_ended_at = row.grace_until
+        row.status = status
+        row.grace_until = None
+        row.grace_started_at = None
+        self._clear_traffic_grace(row)
+        await self.session.flush()
+        await self.session.refresh(row)
+        entitlements = await self._load_entitlements([row.id])
+        return self._to_dto(row, entitlements.get(row.id, []))
+
+    async def claim_traffic_grace(
+        self,
+        subscription_id: int,
+        *,
+        until: datetime,
+        claimed_at: datetime,
+        limit_bytes: int,
+        paid_limit_bytes: int,
+        budget_mb: int,
+        squads: list[UUID],
+        external_squad: Optional[UUID],
+        tag: Optional[str],
+    ) -> SubscriptionDto:
+        row = await self._get_or_raise(subscription_id)
+        row.grace_until = until
+        row.grace_started_at = None
+        row.limited_grace_limit_bytes = limit_bytes
+        row.traffic_grace_claimed_at = claimed_at
+        row.traffic_grace_last_until = until
+        row.grace_traffic_squads = squads
+        row.grace_traffic_external_squad = external_squad
+        row.grace_traffic_tag = tag
+        row.grace_traffic_budget_mb = budget_mb
+        row.grace_traffic_paid_limit_bytes = paid_limit_bytes
+        await self.session.flush()
+        await self.session.refresh(row)
+        entitlements = await self._load_entitlements([row.id])
+        return self._to_dto(row, entitlements.get(row.id, []))
+
     async def set_grace_until(
         self, subscription_id: int, value: Optional[datetime]
     ) -> SubscriptionDto:
         row = await self._get_or_raise(subscription_id)
         row.grace_until = value
+        self._clear_traffic_grace(row)
         # a new grace, or none: either way not entered yet
         row.grace_started_at = None
         await self.session.flush()
@@ -618,6 +702,7 @@ class SubscriptionRepository:
         row = await self._get_or_raise(subscription_id)
         row.grace_ended_at = row.grace_until
         row.grace_until = None
+        self._clear_traffic_grace(row)
         row.grace_started_at = None
         await self.session.flush()
         await self.session.refresh(row)
@@ -627,8 +712,11 @@ class SubscriptionRepository:
     async def give_up_grace(self, subscription_id: int) -> None:
         """Closes this expiry to grace, as if a grace of it had ended at once."""
         row = await self._get_or_raise(subscription_id)
-        row.grace_ended_at = row.expire_at
+        # LIMITED refusal is not an expiry and must not hide a future TERM_GRACE.
+        if row.limited_grace_limit_bytes is None:
+            row.grace_ended_at = row.expire_at
         row.grace_until = None
+        self._clear_traffic_grace(row)
         row.grace_started_at = None
         await self.session.flush()
 
@@ -705,6 +793,19 @@ class SubscriptionRepository:
             limit=limit,
         )
 
+    async def list_traffic_grace_candidates(
+        self, now: datetime, limit: int
+    ) -> list[SubscriptionDto]:
+        return await self._list_where(
+            Subscription.status == SubscriptionStatus.LIMITED,
+            Subscription.expire_at > now,
+            Subscription.grace_until.is_(None),
+            Subscription.panel_restore_due_at.is_(None),
+            Subscription.is_trial.is_(False),
+            Subscription.traffic_limit > 0,
+            limit=limit,
+        )
+
     async def list_grace_unstarted(self, now: datetime, limit: int) -> list[SubscriptionDto]:
         """Claimed, but the entry that claimed it never finished."""
         return await self._list_where(
@@ -776,7 +877,11 @@ class SubscriptionRepository:
 
     async def list_grace_ended(self, now: datetime, limit: int) -> list[SubscriptionDto]:
         return await self._list_where(
-            Subscription.grace_until <= now,
+            Subscription.grace_until.is_not(None),
+            or_(
+                Subscription.grace_until <= now,
+                Subscription.limited_grace_limit_bytes.is_not(None),
+            ),
             Subscription.status != SubscriptionStatus.DELETED,
             limit=limit,
         )

@@ -201,15 +201,24 @@ ntf-customer-subscription-expired = { $is_trial ->
        *[no] Подписка истекла — VPN не работает
     }
     .emoji = ⛔
-ntf-customer-subscription-grace-started = Ваша подписка истекла. { $grace_until ->
+ntf-customer-subscription-grace-started = { $grace_reason ->
+        [LIMITED] Ваш оплаченный трафик закончился.
+       *[EXPIRED] Ваша подписка истекла.
+    } { $grace_until ->
         [none] Действует
        *[other] До { $grace_until } действует
     } льготный доступ{ $traffic_unit ->
         [gb]: { $traffic_value } ГБ
         [mb]: { $traffic_value } МБ
        *[none] {""}
-    }. Продлите подписку, чтобы вернуть тариф.
-    .title = Подписка истекла
+    }. { $grace_reason ->
+        [LIMITED] Восстановите оплаченный лимит, чтобы вернуть обычный доступ.
+       *[EXPIRED] Продлите подписку, чтобы вернуть тариф.
+    }
+    .title = { $grace_reason ->
+        [LIMITED] Трафик израсходован
+       *[EXPIRED] Подписка истекла
+    }
     .emoji = ⏳
 ntf-customer-subscription-expiry-disable-warning = { $is_trial ->
         [yes] Ваш пробный период закончился, и { $disable_date } доступ будет отключён полностью. Оформите подписку, чтобы продолжить пользоваться VPN.

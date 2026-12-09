@@ -79,7 +79,11 @@ class ProcessRemnawaveWebhookUseCase(UseCase[ProcessRemnawaveWebhookDto, None]):
         if isinstance(payload.data, WebhookUserDto):
             if not await self._apply(payload):
                 return
-            if payload.event == "user.expired" and await self._handled_by_grace(payload.data.id):
+            if payload.event in {
+                "user.expired",
+                "user.limited",
+                "user.traffic_reset",
+            } and await self._handled_by_grace(payload.data.id, payload.event):
                 return
 
         # a task redelivered after its event went out re-syncs, harmlessly, but must
@@ -134,7 +138,7 @@ class ProcessRemnawaveWebhookUseCase(UseCase[ProcessRemnawaveWebhookDto, None]):
             with contextlib.suppress(LockNotOwnedError):
                 await lock.release()
 
-    async def _handled_by_grace(self, remnawave_user_id: int) -> bool:
+    async def _handled_by_grace(self, remnawave_user_id: int, event: str = "user.expired") -> bool:
         """Whether grace took this expiry over, so the plain expiry event isn't published."""
         async with self._uow:
             settings = await self._settings_repository.get_grace_settings()
@@ -148,17 +152,26 @@ class ProcessRemnawaveWebhookUseCase(UseCase[ProcessRemnawaveWebhookDto, None]):
             )
         if subscription is None or subscription.status is SubscriptionStatus.DELETED:
             return False
+        if event == "user.traffic_reset":
+            if subscription.grace_reason == "LIMITED":
+                await self._end_grace_use_case.system(subscription.id)
+            return False
         if subscription.grace_until is None:
             # the panel's own expiry after a sweep already ended grace and told the customer
             if (
-                subscription.grace_ended_at is not None
+                event == "user.expired"
+                and subscription.grace_ended_at is not None
                 and subscription.expire_at <= subscription.grace_ended_at
             ):
                 return True
-            if not settings.enabled:
+            if not settings.enabled or (
+                event == "user.limited" and not settings.traffic_grace_enabled
+            ):
                 return False
             return await self._enter_grace_use_case.system(subscription.id)
-        if subscription.grace_until > datetime_now():
+        if subscription.grace_reason == "LIMITED" and subscription.grace_started_at is not None:
+            await self._end_grace_use_case.system(subscription.id)
+        elif subscription.grace_until > datetime_now():
             # the panel expires a grace user only when our grace push never landed
             await self._enter_grace_use_case.system(subscription.id)
         else:

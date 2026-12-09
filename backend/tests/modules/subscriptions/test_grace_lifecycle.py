@@ -1755,3 +1755,103 @@ async def test_restore_cron_goes_on_past_a_row_that_fails(
     await grace.restore.system()
 
     assert (await subscription_repository.get_by_id(fine.id)).panel_restore_due_at is None
+
+
+@pytest.mark.parametrize(("enabled", "reset"), [(False, False), (True, False), (True, True)])
+async def test_limited_grace_preserves_paid_counter(
+    grace: _Grace,
+    session: AsyncSession,
+    subscription_repository: SubscriptionRepository,
+    user_repository: UserRepository,
+    settings_repository: SettingsRepository,
+    plan_repository: PlanRepository,
+    remnawave_store: FakeUserStore,
+    enabled: bool,
+    reset: bool,
+) -> None:
+    await _enable_grace(settings_repository)
+    await settings_repository.update_grace_settings(
+        UpdateGraceSettingsDto(
+            traffic_grace_enabled=enabled,
+            fields_set=frozenset({"traffic_grace_enabled"}),
+        )
+    )
+    plan = await _paid_plan(plan_repository)
+    panel_id = 94_073
+    before = await _expired(
+        subscription_repository,
+        user_repository,
+        plan,
+        remnawave_store,
+        panel_id,
+        expire_at=datetime_now() + timedelta(days=20),
+    )
+    panel = remnawave_store[panel_id]
+    panel["status"] = "LIMITED"
+    used = 100 * GB_TO_BYTES
+    panel["userTraffic"]["usedTrafficBytes"] = used
+    await session.execute(
+        update(Subscription)
+        .where(Subscription.id == before.id)
+        .values(
+            status=SubscriptionStatus.LIMITED,
+            url=panel["subscriptionUrl"],
+            traffic_limit_strategy=TrafficLimitStrategy.NO_RESET,
+        )
+    )
+    await session.flush()
+
+    await grace.enter.system(before.id)
+    after = await subscription_repository.get_by_id(before.id)
+    if not enabled:
+        assert after.grace_until is None
+        assert panel["trafficLimitBytes"] == used
+        assert panel["status"] == "LIMITED"
+        return
+    assert after.grace_reason == "LIMITED"
+    assert after.expire_at == before.expire_at
+    assert after.status is SubscriptionStatus.LIMITED
+    assert after.grace_until is not None
+    assert after.limited_grace_limit_bytes == used + 512 * MB_TO_BYTES
+    assert panel["trafficLimitBytes"] == after.limited_grace_limit_bytes
+    assert panel["userTraffic"]["usedTrafficBytes"] == used
+    assert panel["lastTrafficResetAt"] is None
+    assert panel["status"] == "ACTIVE"
+    assert panel["tag"] == "GRACE"
+    assert await _events(session, before.id) == ["SubscriptionGraceStartedEvent"]
+    # Replayed entry does not add another 512 MB.
+    panel["userTraffic"]["usedTrafficBytes"] += MB_TO_BYTES
+    await grace.enter.system(before.id)
+    assert panel["trafficLimitBytes"] == after.limited_grace_limit_bytes
+    assert await _events(session, before.id) == ["SubscriptionGraceStartedEvent"]
+    # Either the reserve is exhausted, or the paid counter has been reset.
+    if reset:
+        panel["userTraffic"]["usedTrafficBytes"] = 0
+        panel["lastTrafficResetAt"] = datetime_now().isoformat()
+        panel["status"] = "ACTIVE"
+    else:
+        panel["userTraffic"]["usedTrafficBytes"] = after.limited_grace_limit_bytes
+        panel["status"] = "LIMITED"
+    await grace.end.system(before.id)
+    final = await subscription_repository.get_by_id(before.id)
+    assert final.grace_until is None
+    assert final.expire_at == before.expire_at
+    assert panel["trafficLimitBytes"] == used
+    assert panel["userTraffic"]["usedTrafficBytes"] == (
+        0 if reset else after.limited_grace_limit_bytes
+    )
+    assert panel["tag"] == "PLAN"
+    assert panel["status"] == ("ACTIVE" if reset else "LIMITED")
+    if reset:
+        # A second exhausted quota episode has a newer observed reset.
+        panel["userTraffic"]["usedTrafficBytes"] = used
+        panel["status"] = "LIMITED"
+        await session.execute(
+            update(Subscription)
+            .where(Subscription.id == before.id)
+            .values(status=SubscriptionStatus.LIMITED)
+        )
+        await session.flush()
+    await grace.enter.system(before.id)
+    final = await subscription_repository.get_by_id(before.id)
+    assert (final.grace_until is not None) is reset

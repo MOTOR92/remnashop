@@ -176,6 +176,7 @@ async def _on_grace_started(event: SubscriptionGraceStartedEvent, entry: StoredE
             # a moment: the notification writes it as the shop's date
             "grace_until": "none" if is_unlimited_expiry(until) else until.isoformat(),
             "traffic_limit_mb": event.traffic_limit_mb,
+            "grace_reason": event.reason,
         },
         subscription_id=event.subscription_id,
     )

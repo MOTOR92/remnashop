@@ -15,7 +15,7 @@ _BATCH: Final[int] = 100
 
 
 class SweepGraceUseCase(UseCase[None, None]):
-    """Enters and ends grace for subscriptions whose expiry webhook was lost."""
+    """Reconciles term and traffic grace, including missed webhooks."""
 
     # system-only: the minute cron
     required_permission = None
@@ -46,6 +46,10 @@ class SweepGraceUseCase(UseCase[None, None]):
                 if settings.enabled
                 else []
             )
+            if settings.enabled and settings.traffic_grace_enabled:
+                entering += await self._subscription_repository.list_traffic_grace_candidates(
+                    now, _BATCH
+                )
             ending = await self._subscription_repository.list_grace_ended(now, _BATCH)
             # a row that keeps failing must not hold the rest of the queue back
             await self._subscription_repository.mark_grace_attempted(

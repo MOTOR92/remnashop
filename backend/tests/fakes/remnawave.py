@@ -114,7 +114,14 @@ def _handle_update_user(request: httpx.Request, store: FakeUserStore) -> httpx.R
         return httpx.Response(
             404, json={"message": f"user {body['id']} not found", "errorCode": "A025"}
         )
-    for field in ("trafficLimitBytes", "hwidDeviceLimit", "tag", "telegramId", "email"):
+    for field in (
+        "trafficLimitBytes",
+        "hwidDeviceLimit",
+        "tag",
+        "telegramId",
+        "email",
+        "externalSquadUuid",
+    ):
         if field in body:
             payload[field] = body[field]
     if body.get("trafficLimitStrategy") is not None:

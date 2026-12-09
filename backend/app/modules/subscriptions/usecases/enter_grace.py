@@ -6,6 +6,7 @@ import httpx
 from loguru import logger
 from remnapy import RemnawaveSDK
 from remnapy.exceptions import NotFoundError as RemnawaveNotFoundError
+from remnapy.models import UserResponseDto
 
 from app.core.actor import Actor
 from app.core.db.uow import UnitOfWork
@@ -16,6 +17,7 @@ from app.core.usecase import UseCase
 from app.core.utils.time import datetime_now, truncate_to_ms
 from app.modules.plans import PlanDto, PlanRepository
 from app.modules.settings import GraceSettingsDto, SettingsRepository
+from app.modules.subscriptions import traffic_grace
 from app.modules.subscriptions.dto import SubscriptionDto
 from app.modules.subscriptions.eligibility import subscription_owner
 from app.modules.subscriptions.events import (
@@ -73,26 +75,59 @@ class EnterGraceUseCase(UseCase[int, bool]):
         self._event_publisher = event_publisher
 
     async def _execute(self, actor: Actor, data: int) -> bool:
-        if await self._extended_in_panel(data):
+        async with self._uow:
+            initial = await self._subscription_repository.get_by_id(data)
+            initial_settings = await self._settings_repository.get_grace_settings()
+        if await self._extended_in_panel(initial, initial_settings):
             return False
+        panel = await self._read_limited_panel(initial, initial_settings)
         now = datetime_now()
         async with self._uow:
             settings = await self._settings_repository.get_grace_settings()
-            if not settings.enabled:
-                return False
             subscription = await self._subscription_repository.get_by_id_for_update(data)
+            if not settings.enabled and subscription.grace_reason != "LIMITED":
+                return False
             claimed = subscription.grace_until is None
             if subscription.grace_until is not None:
                 if subscription.grace_until <= now:
                     return False
             else:
-                claim = await self._claim(subscription, settings, now)
+                claim = await self._claim(subscription, settings, now, panel)
                 if claim is None:
                     return False
                 subscription = claim
 
         grace_until = subscription.grace_until
         assert grace_until is not None
+        if subscription.grace_reason == "LIMITED":
+            return await self._push_limited_grace(subscription, grace_until, settings)
+        return await self._push_expiry_grace(subscription, grace_until, settings, claimed)
+
+    async def _push_limited_grace(
+        self, subscription: SubscriptionDto, grace_until: datetime, settings: GraceSettingsDto
+    ) -> bool:
+        data = subscription.id
+        if subscription.grace_started_at is not None:
+            return True
+        if subscription.status is SubscriptionStatus.DISABLED:
+            return True
+        applied = await self._apply_traffic_grace(subscription, settings)
+        if applied is None or applied.status.value != "ACTIVE":
+            return False
+        await drop_connections(self._remnawave_sdk, subscription.remnawave_user_id)
+        if not await self._still_in_grace(data, grace_until, settings):
+            return False
+        await self._finish_entry(subscription, grace_until, settings)
+        return True
+
+    async def _push_expiry_grace(
+        self,
+        subscription: SubscriptionDto,
+        grace_until: datetime,
+        settings: GraceSettingsDto,
+        claimed: bool,
+    ) -> bool:
+        data = subscription.id
         # a repeat run (redelivery, sweep, duplicate webhook) finds the claim: it pushes
         # the grace config again, and finishes the entry if the run that claimed didn't
         try:
@@ -114,13 +149,13 @@ class EnterGraceUseCase(UseCase[int, bool]):
         self, subscription: SubscriptionDto, grace_until: datetime, settings: GraceSettingsDto
     ) -> None:
         data = subscription.id
-        # grace traffic counts from zero; a failed reset leaves the old counter running
-        try:
-            await self._remnawave_sdk.users.reset_user_traffic(subscription.remnawave_user_id)
-        except Exception:
-            logger.exception(f"Failed to reset traffic of subscription '{data}' entering grace")
-        # open connections keep the plan's squads until the client reconnects
-        await drop_connections(self._remnawave_sdk, subscription.remnawave_user_id)
+        if subscription.grace_reason != "LIMITED":
+            # Native expiry grace counts from zero; LIMITED keeps the paid counter.
+            try:
+                await self._remnawave_sdk.users.reset_user_traffic(subscription.remnawave_user_id)
+            except Exception:
+                logger.exception(f"Failed to reset traffic of subscription '{data}' entering grace")
+            await drop_connections(self._remnawave_sdk, subscription.remnawave_user_id)
         async with self._uow:
             current = await self._subscription_repository.get_by_id_for_update(data)
             # a parallel run finished it, or the row left grace meanwhile
@@ -140,18 +175,18 @@ class EnterGraceUseCase(UseCase[int, bool]):
                     user=owner,
                     subscription_id=data,
                     grace_until=grace_until.isoformat(),
-                    traffic_limit_mb=settings.traffic_limit_mb,
+                    traffic_limit_mb=current.grace_traffic_budget_mb or settings.traffic_limit_mb,
+                    reason=current.grace_reason or "EXPIRED",
                 )
             )
         logger.info(f"Subscription '{data}' entered grace until {grace_until.isoformat()}")
 
-    async def _extended_in_panel(self, data: int) -> bool:
+    async def _extended_in_panel(
+        self, subscription: SubscriptionDto, settings: GraceSettingsDto
+    ) -> bool:
         """A row left ACTIVE or LIMITED past its expiry lost its expiry webhook, and maybe the
         panel extension after it: the panel's date is read before grace cuts it short.
         True when the row isn't to enter grace now."""
-        async with self._uow:
-            settings = await self._settings_repository.get_grace_settings()
-            subscription = await self._subscription_repository.get_by_id(data)
         if not (
             settings.enabled
             and subscription.status in LIVE_STATUSES
@@ -165,22 +200,30 @@ class EnterGraceUseCase(UseCase[int, bool]):
             )
         except Exception:
             # the sweep's attempt rotation comes back to it
-            logger.exception(f"Failed to read the panel user of subscription '{data}'")
+            logger.exception(f"Failed to read the panel user of subscription '{subscription.id}'")
             return True
         if panel_user.expire_at <= datetime_now():
             return False
         await self._sync_subscription_status_use_case.system(
             from_panel(panel_user, subscription.remnawave_user_id, "grace_sweep")
         )
-        logger.info(f"Subscription '{data}' was extended in the panel, no grace")
+        logger.info(f"Subscription '{subscription.id}' was extended in the panel, no grace")
         return True
 
     async def _claim(
-        self, subscription: SubscriptionDto, settings: GraceSettingsDto, now: datetime
+        self,
+        subscription: SubscriptionDto,
+        settings: GraceSettingsDto,
+        now: datetime,
+        panel: Optional[UserResponseDto] = None,
     ) -> Optional[SubscriptionDto]:
         plan: Optional[PlanDto] = None
         with suppress(NotFoundError):
             plan = await self._plan_repository.get_by_id(subscription.plan_snapshot.plan_id)
+        if traffic_grace.allowed(subscription, plan, settings, now):
+            if panel is None:
+                return None
+            return await self._claim_traffic_grace(subscription, settings, panel)
         if not grace_entry_allowed(subscription, plan, settings, now):
             return None
         if subscription.status in LIVE_STATUSES:
@@ -200,6 +243,77 @@ class EnterGraceUseCase(UseCase[int, bool]):
         return await self._subscription_repository.set_grace_until(
             subscription.id, grace_until_for(settings, now)
         )
+
+    async def _read_limited_panel(
+        self, subscription: SubscriptionDto, settings: GraceSettingsDto
+    ) -> Optional[UserResponseDto]:
+        if not (
+            settings.enabled
+            and settings.traffic_grace_enabled
+            and subscription.status is SubscriptionStatus.LIMITED
+            and subscription.grace_until is None
+            and subscription.expire_at > datetime_now()
+        ):
+            return None
+        return await self._remnawave_sdk.users.get_user_by_id(subscription.remnawave_user_id)
+
+    async def _claim_traffic_grace(
+        self, subscription: SubscriptionDto, settings: GraceSettingsDto, panel: UserResponseDto
+    ) -> Optional[SubscriptionDto]:
+        owner = await subscription_owner(self._user_repository, subscription)
+        if owner.is_blocked or owner.deleted_at is not None or subscription.paused_by_channel_leave:
+            return None
+        now = datetime_now()
+        if subscription.expire_at <= now:
+            return None
+        previous = await self._subscription_repository.last_traffic_grace_claim(
+            subscription.remnawave_user_id
+        )
+        claim = traffic_grace.build_claim(subscription, settings, panel, now, previous)
+        if claim is None:
+            return None
+        return await self._subscription_repository.claim_traffic_grace(
+            subscription.id,
+            until=claim.until,
+            claimed_at=now,
+            limit_bytes=claim.limit_bytes,
+            paid_limit_bytes=claim.paid_limit_bytes,
+            budget_mb=claim.budget_mb,
+            squads=settings.internal_squads,
+            external_squad=settings.external_squad or subscription.external_squad,
+            tag=settings.tag or subscription.tag,
+        )
+
+    async def _apply_traffic_grace(
+        self,
+        current: SubscriptionDto,
+        settings: GraceSettingsDto,
+    ) -> Optional[UserResponseDto]:
+        async with self._uow:
+            owner = await subscription_owner(self._user_repository, current)
+        if owner.is_blocked or owner.deleted_at is not None or current.paused_by_channel_leave:
+            return None
+        try:
+            panel: UserResponseDto = await self._remnawave_sdk.users.get_user_by_id(
+                current.remnawave_user_id
+            )
+            if panel.status.value == "DISABLED" or traffic_grace.quota_reset_observed(
+                current, panel, datetime_now()
+            ):
+                return None
+            if traffic_grace.matches_reserve(current, panel):
+                return panel
+            if not traffic_grace.matches_paid(current, panel) or panel.status.value != "LIMITED":
+                return None
+            used = traffic_grace.observed_usage(panel)
+            if used is None or used >= (current.limited_grace_limit_bytes or 0):
+                return None
+            panel = await self._remnawave_sdk.users.update_user(restore(current, grace=settings))
+            if not traffic_grace.matches_reserve(current, panel):
+                raise RetryableTaskError("LIMITED grace projection was not confirmed")
+            return panel
+        except Exception as error:
+            raise RetryableTaskError("Traffic grace push failed") from error
 
     async def _recover_failed_push(
         self,

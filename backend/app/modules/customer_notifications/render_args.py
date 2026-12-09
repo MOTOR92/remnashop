@@ -77,6 +77,7 @@ def customer_render_args(
         # a feed row stored before the reset time was has none
         rendered.setdefault("reset_at", "none")
     if event_type == SubscriptionGraceStartedEvent.__name__:
+        rendered.setdefault("grace_reason", "EXPIRED")
         mb = args.get("traffic_limit_mb")
         if not isinstance(mb, int) or mb <= 0:
             rendered["traffic_unit"] = "none"

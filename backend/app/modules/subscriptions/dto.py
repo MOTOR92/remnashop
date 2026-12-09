@@ -215,6 +215,14 @@ class SubscriptionDto(BaseDto, TimestampMixin):
     replaced_paid: bool = False
     paused_by_channel_leave: bool = False
     grace_until: Optional[datetime] = None
+    limited_grace_limit_bytes: Optional[int] = None
+    traffic_grace_claimed_at: Optional[datetime] = None
+    traffic_grace_last_until: Optional[datetime] = None
+    grace_traffic_squads: Optional[list[UUID]] = None
+    grace_traffic_external_squad: Optional[UUID] = None
+    grace_traffic_tag: Optional[str] = None
+    grace_traffic_budget_mb: Optional[int] = None
+    grace_traffic_paid_limit_bytes: Optional[int] = None
     grace_started_at: Optional[datetime] = None
     grace_ended_at: Optional[datetime] = None
     panel_restore_due_at: Optional[datetime] = None
@@ -226,6 +234,12 @@ class SubscriptionDto(BaseDto, TimestampMixin):
     @property
     def is_unlimited(self) -> bool:
         return is_unlimited_expiry(self.expire_at)
+
+    @property
+    def grace_reason(self) -> Optional[Literal["EXPIRED", "LIMITED"]]:
+        if self.grace_until is None:
+            return None
+        return "LIMITED" if self.limited_grace_limit_bytes is not None else "EXPIRED"
 
     @property
     def disabled_by_expiry(self) -> bool:

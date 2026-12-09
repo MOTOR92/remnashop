@@ -3,7 +3,7 @@ from typing import Any, Optional
 from uuid import UUID
 
 from remnapy.enums import TrafficLimitStrategy
-from sqlalchemy import ForeignKey, Index, SmallInteger, text
+from sqlalchemy import BigInteger, ForeignKey, Index, SmallInteger, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -76,6 +76,18 @@ class Subscription(BaseSql, TimestampMixin):
     expiry_disable_warned_at: Mapped[Optional[datetime]]
     # set while the grace period holds the panel user active past expiry; cleared on renewal
     grace_until: Mapped[Optional[datetime]]
+    # Absolute byte cap for LIMITED grace; NULL is native term grace.
+    limited_grace_limit_bytes: Mapped[Optional[int]] = mapped_column(BigInteger)
+    # Retain this claim across grace end/renewal; only a verified later traffic
+    # reset starts a new quota episode. Historical rows participate by panel ID.
+    traffic_grace_claimed_at: Mapped[Optional[datetime]]
+    traffic_grace_last_until: Mapped[Optional[datetime]]
+    # Immutable reserve projection for retries despite edits to global settings.
+    grace_traffic_squads: Mapped[Optional[list[UUID]]]
+    grace_traffic_external_squad: Mapped[Optional[UUID]]
+    grace_traffic_tag: Mapped[Optional[str]]
+    grace_traffic_budget_mb: Mapped[Optional[int]]
+    grace_traffic_paid_limit_bytes: Mapped[Optional[int]] = mapped_column(BigInteger)
     # the grace entry finished (pushed, traffic reset, customer told); a claim without it
     # is an entry a retry still has to finish
     grace_started_at: Mapped[Optional[datetime]]

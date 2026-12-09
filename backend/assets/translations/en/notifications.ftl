@@ -199,15 +199,24 @@ ntf-customer-subscription-expired = { $is_trial ->
        *[no] Subscription expired — the VPN isn't working
     }
     .emoji = ⛔
-ntf-customer-subscription-grace-started = Your subscription has expired. { $grace_until ->
+ntf-customer-subscription-grace-started = { $grace_reason ->
+        [LIMITED] You've used up your traffic.
+       *[EXPIRED] Your subscription has expired.
+    } { $grace_until ->
         [none] Grace access is active
        *[other] Grace access is active until { $grace_until }
     }{ $traffic_unit ->
         [gb]: { $traffic_value } GB
         [mb]: { $traffic_value } MB
        *[none] {""}
-    }. Renew to get your plan back.
-    .title = Subscription expired
+    }. { $grace_reason ->
+        [LIMITED] Restore your paid quota to get your plan back.
+       *[EXPIRED] Renew to get your plan back.
+    }
+    .title = { $grace_reason ->
+        [LIMITED] Traffic used up
+       *[EXPIRED] Subscription expired
+    }
     .emoji = ⏳
 ntf-customer-subscription-expiry-disable-warning = { $is_trial ->
         [yes] Your trial has ended, and on { $disable_date } access will be switched off completely. Get a subscription to keep using the VPN.

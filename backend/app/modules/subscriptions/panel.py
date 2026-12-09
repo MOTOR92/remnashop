@@ -183,6 +183,15 @@ def grace_panel_update(
         "hwid_device_limit": subscription.effective_device_limit,
         "active_internal_squads": settings.internal_squads or None,
     }
+    if subscription.limited_grace_limit_bytes is not None:
+        fields.update(
+            traffic_limit_bytes=subscription.limited_grace_limit_bytes,
+            traffic_limit_strategy=subscription.traffic_limit_strategy,
+            active_internal_squads=subscription.grace_traffic_squads,
+            external_squad_uuid=subscription.grace_traffic_external_squad,
+            tag=subscription.grace_traffic_tag,
+        )
+        return panel_update(**(fields | extra))
     # no squad or tag in the grace settings keeps the subscription's own on the panel
     if settings.external_squad is not None:
         fields["external_squad_uuid"] = settings.external_squad
@@ -282,7 +291,8 @@ def restore(
         # left out when empty, the panel keeps its own; out of grace those are grace's
         active_internal_squads=(
             subscription.internal_squads
-            if left_grace is not None and left_grace.internal_squads
+            if left_grace is not None
+            and (left_grace.internal_squads or subscription.grace_reason == "LIMITED")
             else subscription.internal_squads or None
         ),
         external_squad_uuid=subscription.external_squad,

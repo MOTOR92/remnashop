@@ -1716,6 +1716,8 @@
       "issuerUrlInvalid": "The issuer URL must start with https://."
     },
     "grace": {
+      "limitedLabel": "Grace on traffic exhaustion (LIMITED)",
+      "limitedHint": "Adds the reserve allowance to the existing counter once per quota episode. Requires separate reserve servers, a finite traffic allowance and duration.",
       "title": "Grace period",
       "description": "Temporary access for a customer whose subscription has just ended",
       "enabledHint": "When a subscription ends, the customer keeps access with the limits below instead of losing it at once.",

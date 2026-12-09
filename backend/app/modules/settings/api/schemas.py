@@ -148,6 +148,7 @@ class UpdateShopSettingsRequest(BaseModel):
 
 class GraceSettingsResponse(ResponseModel):
     enabled: bool
+    traffic_grace_enabled: bool = False
     internal_squads: list[UUID]
     external_squad: Optional[UUID]
     traffic_limit_mb: int
@@ -161,6 +162,7 @@ class GraceSettingsResponse(ResponseModel):
 
 class UpdateGraceSettingsRequest(BaseModel):
     enabled: Optional[bool] = None
+    traffic_grace_enabled: Optional[bool] = None
     internal_squads: Optional[list[UUID]] = None
     external_squad: Optional[UUID] = None
     traffic_limit_mb: Optional[int] = Field(default=None, le=INT32_MAX)
