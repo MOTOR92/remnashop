@@ -15,6 +15,7 @@ from app.modules.subscriptions.eligibility import PurchaseEligibility
 from app.modules.subscriptions.idempotency_repository import PurchaseIdempotencyRepository
 from app.modules.subscriptions.lifecycle import SubscriptionLifecycleService
 from app.modules.subscriptions.panel_squads import PanelSquadCatalog
+from app.modules.subscriptions.renewal_recovery_repository import RenewalRecoveryRepository
 from app.modules.subscriptions.repository import SubscriptionRepository
 from app.modules.subscriptions.revoker import PanelSubscriptionRevoker
 from app.modules.subscriptions.rollback import PurchaseRollbackService
@@ -87,6 +88,10 @@ from app.modules.subscriptions.usecases import (
     UpdateSubscriptionUseCase,
     WarnOfExpiryDisableUseCase,
 )
+from app.modules.subscriptions.usecases.recover_terminal_renewal import (
+    ListTerminalRenewalsUseCase,
+    RecoverTerminalRenewalUseCase,
+)
 from app.modules.subscriptions.usecases.resolve_traffic_cycle import (
     ListTrafficCycleReviewsUseCase,
     ResolveTrafficCycleResetUseCase,
@@ -100,6 +105,7 @@ class SubscriptionsProvider(Provider):
     services = provide_all(
         SubscriptionRepository,
         TrafficCycleRepository,
+        RenewalRecoveryRepository,
         CreditSegmentRepository,
         DeviceNameRepository,
         SubscriptionStatsRepository,
@@ -124,6 +130,8 @@ class SubscriptionsProvider(Provider):
         ResetPaidTrafficCycleUseCase,
         ListTrafficCycleReviewsUseCase,
         ResolveTrafficCycleResetUseCase,
+        ListTerminalRenewalsUseCase,
+        RecoverTerminalRenewalUseCase,
         ResetSubscriptionTrafficUseCase,
         SetSubscriptionEnabledUseCase,
         ChangeSubscriptionPlanUseCase,

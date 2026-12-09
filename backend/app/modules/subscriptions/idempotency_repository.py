@@ -6,6 +6,8 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db.models.addon_grant_idempotency import AddOnGrantIdempotency
+from app.core.db.models.credit_segment import CreditSegment
+from app.core.db.models.renewal_pin_resolution import RenewalPinResolution
 from app.core.db.models.subscription import Subscription
 from app.core.db.models.subscription_purchase_idempotency import SubscriptionPurchaseIdempotency
 from app.core.db.models.transaction import Transaction
@@ -67,6 +69,26 @@ class PurchaseIdempotencyRepository:
     async def check_claim(self, key: str, token: Optional[datetime]) -> Optional[int]:
         await self._assert_order_paid(key)
         return await self.lock(key, token)
+
+    async def resolved_terminal_renewal(self, key: str) -> bool:
+        # Replay of a completed *unfulfilled* refund is a no-op, not another
+        # shortening. A new late payment with a pin/segment must be handled anew.
+        pin = SubscriptionPurchaseIdempotency
+        return bool(
+            await self.session.scalar(
+                select(
+                    exists().where(
+                        Transaction.idempotency_key == key,
+                        Transaction.status == TransactionStatus.REFUNDED,
+                        Transaction.fulfilled_at.is_(None),
+                        Transaction.fulfilled_subscription_id.is_(None),
+                        exists().where(RenewalPinResolution.order_id == Transaction.id),
+                        ~exists().where(pin.key == key),
+                        ~exists().where(CreditSegment.payment_key == key),
+                    )
+                )
+            )
+        )
 
     async def find_claim_token(self, key: str) -> Optional[datetime]:
         token: Optional[datetime] = await self.session.scalar(

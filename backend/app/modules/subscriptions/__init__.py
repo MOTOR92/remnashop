@@ -63,6 +63,7 @@ from app.modules.subscriptions.ports import (
     RecurringPaymentCloser,
     ReferrerLookup,
 )
+from app.modules.subscriptions.renewal_recovery_dto import RenewalRecoveryCommand
 from app.modules.subscriptions.repository import SubscriptionRepository
 from app.modules.subscriptions.rollback import PurchaseRollbackService
 from app.modules.subscriptions.stats_repository import SubscriptionStatsRepository
@@ -87,6 +88,10 @@ from app.modules.subscriptions.usecases import (
     PurchaseSubscriptionUseCase,
     ReissueSubscriptionUseCase,
     RenameDeviceUseCase,
+)
+from app.modules.subscriptions.usecases.recover_terminal_renewal import (
+    ListTerminalRenewalsUseCase,
+    RecoverTerminalRenewalUseCase,
 )
 from app.modules.subscriptions.usecases.resolve_traffic_cycle import (
     ListTrafficCycleReviewsUseCase,
@@ -116,6 +121,7 @@ __all__ = [
     "ListDevicesUseCase",
     "ListOwnActiveSubscriptionsUseCase",
     "ListOwnSubscriptionsUseCase",
+    "ListTerminalRenewalsUseCase",
     "ListTrafficCycleReviewsUseCase",
     "LiveSubscriptionDto",
     "NodeConnectionLostEvent",
@@ -137,11 +143,13 @@ __all__ = [
     "PurchaseSubscriptionDispatch",
     "PurchaseSubscriptionDto",
     "PurchaseSubscriptionUseCase",
+    "RecoverTerminalRenewalUseCase",
     "RecurringPaymentCloser",
     "ReferrerLookup",
     "ReissueSubscriptionUseCase",
     "RenameDeviceDto",
     "RenameDeviceUseCase",
+    "RenewalRecoveryCommand",
     "ResolveTrafficCycleResetUseCase",
     "ReviewTrafficCycleDto",
     "RollbackPreviewDto",

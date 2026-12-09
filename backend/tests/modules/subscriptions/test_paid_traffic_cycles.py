@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Final, Optional
 from uuid import UUID, uuid4
+
 import httpx
 import pytest
 from remnapy import RemnawaveSDK
@@ -13,8 +14,10 @@ from remnapy.enums import TrafficLimitStrategy
 from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
+
 from app.core.config import AppConfig
 from app.core.constants import GB_TO_BYTES
+from app.core.db.models.renewal_pin_resolution import RenewalPinResolution
 from app.core.db.models.subscription import Subscription
 from app.core.db.models.subscription_purchase_idempotency import SubscriptionPurchaseIdempotency
 from app.core.db.models.traffic_cycle_reset import TrafficCycleReset
@@ -23,14 +26,24 @@ from app.core.db.models.transaction import Transaction
 from app.core.db.models.user import User
 from app.core.db.panel_profile_locks import PROFILE_LOCK_ENGINE_KEY, PanelProfileBusyError
 from app.core.db.uow import UnitOfWork
-from app.core.enums import Currency, PurchaseType, SubscriptionStatus
+from app.core.enums import (
+    Currency,
+    DiscountSource,
+    PaymentGatewayType,
+    PurchaseChannel,
+    PurchaseType,
+    SubscriptionStatus,
+    TransactionStatus,
+)
 from app.core.exceptions import RetryableTaskError, ValidationError
 from app.core.utils.time import datetime_now
 from app.modules.pricing import PricingRepository
 from app.modules.settings import SettingsRepository
 from app.modules.subscriptions.credit_segment_repository import CreditSegmentRepository
+from app.modules.subscriptions.domain import OrderNotPaidError, SupersededError
 from app.modules.subscriptions.dto import (
     CreateSubscriptionDto,
+    PurchaseRollbackDto,
     PurchaseSubscriptionDto,
     SubscriptionDto,
 )
@@ -39,8 +52,14 @@ from app.modules.subscriptions.lifecycle import SubscriptionLifecycleService
 from app.modules.subscriptions.panel import new_panel_user
 from app.modules.subscriptions.panel_sync import from_panel
 from app.modules.subscriptions.profile_guard import guard_in_transaction, profile_guard
+from app.modules.subscriptions.renewal_recovery_dto import (
+    RenewalRecoveryCommand,
+    RenewalRecoveryResult,
+)
+from app.modules.subscriptions.renewal_recovery_repository import RenewalRecoveryRepository
 from app.modules.subscriptions.repository import SubscriptionRepository
 from app.modules.subscriptions.revoker import PanelSubscriptionRevoker
+from app.modules.subscriptions.rollback import PurchaseRollbackService
 from app.modules.subscriptions.traffic_cycle_operations import (
     ReviewTrafficCycleDto,
     TrafficCycleReview,
@@ -48,6 +67,10 @@ from app.modules.subscriptions.traffic_cycle_operations import (
 from app.modules.subscriptions.traffic_cycle_repository import TrafficCycleRepository
 from app.modules.subscriptions.traffic_grid import next_point, on_grid, period_for, reset_proof
 from app.modules.subscriptions.usecases.purchase_subscription import PurchaseSubscriptionUseCase
+from app.modules.subscriptions.usecases.recover_terminal_renewal import (
+    ListTerminalRenewalsUseCase,
+    RecoverTerminalRenewalUseCase,
+)
 from app.modules.subscriptions.usecases.reset_paid_traffic_cycle import ResetPaidTrafficCycleUseCase
 from app.modules.subscriptions.usecases.resolve_traffic_cycle import (
     ListTrafficCycleReviewsUseCase,
@@ -57,12 +80,13 @@ from app.modules.subscriptions.usecases.sweep_traffic_cycles import SweepTraffic
 from app.modules.subscriptions.usecases.sync_subscription_status import (
     SyncSubscriptionStatusUseCase,
 )
+from app.modules.transactions import TransactionRepository
+from app.modules.transactions.dto import CreateTransactionDto
 from app.modules.users import CreateUserDto, UserDto, UserRepository
 from tests.fakes.events import RecordingEventPublisher
 from tests.fakes.recurring import make_recurring_lifecycle
 from tests.fakes.remnawave import make_fake_remnawave_transport
 from tests.modules.subscriptions.factories import make_eligibility, make_plan_snapshot
-
 
 _ANCHOR: Final[datetime] = datetime(2026, 1, 31, 12, 0, tzinfo=timezone.utc)
 
@@ -369,6 +393,9 @@ async def _buyer(engine: AsyncEngine) -> AsyncIterator[UserDto]:
         yield buyer
     finally:
         async with AsyncSession(engine) as session:
+            await session.execute(
+                delete(RenewalPinResolution).where(RenewalPinResolution.owner_id == buyer.id)
+            )
             await session.execute(
                 delete(SubscriptionPurchaseIdempotency).where(
                     SubscriptionPurchaseIdempotency.key.startswith(f"quota-test-{buyer.id}-")
@@ -1090,5 +1117,397 @@ async def test_revocation_and_account_block_are_fenced_by_profile_guard(
                     assert updated is not None and updated.is_blocked
             assert await _run(quota_engine, panel, original.id) == "ineligible"
             assert panel.resets == 0
+    finally:
+        await panel.close()
+
+
+def _recovery(session: AsyncSession, panel: _Panel) -> RecoverTerminalRenewalUseCase:
+    repo = SubscriptionRepository(session)
+    return RecoverTerminalRenewalUseCase(
+        repo,
+        RenewalRecoveryRepository(session),
+        SettingsRepository(session),
+        panel.sdk,
+        SubscriptionLifecycleService(repo, CreditSegmentRepository(session)),
+        UnitOfWork(session),
+    )
+
+
+async def _recover_renewal(
+    engine: AsyncEngine,
+    panel: _Panel,
+    data: RenewalRecoveryCommand,
+) -> RenewalRecoveryResult:
+    async with AsyncSession(engine, expire_on_commit=False, autoflush=False) as session:
+        return await _recovery(session, panel).system(data)
+
+
+async def _order(
+    engine: AsyncEngine,
+    buyer: UserDto,
+    subscription: SubscriptionDto,
+    status: TransactionStatus = TransactionStatus.PAID,
+) -> tuple[PurchaseSubscriptionDto, int]:
+    data = replace(
+        _purchase(buyer, PurchaseType.RENEW, target=subscription.id),
+        idempotency_key=uuid4().hex,
+    )
+    assert data.idempotency_key is not None
+    async with AsyncSession(engine, expire_on_commit=False, autoflush=False) as session:
+        repo = TransactionRepository(session)
+        async with UnitOfWork(session):
+            order = await repo.create(
+                CreateTransactionDto(
+                    channel=PurchaseChannel.CABINET,
+                    user_id=buyer.id,
+                    plan_id=None,
+                    plan_snapshot=data.plan_snapshot,
+                    duration_days=data.duration_days,
+                    currency=data.currency,
+                    purchase_type=PurchaseType.RENEW,
+                    target_subscription_id=subscription.id,
+                    gateway_type=PaymentGatewayType.YOOKASSA,
+                    base_price=data.price_paid,
+                    final_price=data.price_paid,
+                    anchor_base_price=data.price_paid,
+                    anchor_final_price=data.price_paid,
+                    discount_percent=0,
+                    discount_source=DiscountSource.NONE,
+                    customer_email=None,
+                    idempotency_key=data.idempotency_key,
+                    expires_at=datetime_now() + timedelta(minutes=30),
+                )
+            )
+            if status is not TransactionStatus.PENDING:
+                assert await repo.mark_status_if(
+                    order.id, status, current=frozenset({TransactionStatus.PENDING})
+                )
+    return data, order.id
+
+
+async def _status(
+    engine: AsyncEngine,
+    order_id: int,
+    before: TransactionStatus,
+    after: TransactionStatus,
+) -> None:
+    async with AsyncSession(engine, expire_on_commit=False) as session:
+        async with UnitOfWork(session):
+            assert await TransactionRepository(session).mark_status_if(
+                order_id, after, current=frozenset({before})
+            )
+
+
+async def _pin(
+    engine: AsyncEngine,
+    order: PurchaseSubscriptionDto,
+    subscription: SubscriptionDto,
+    expire_at: datetime,
+) -> datetime:
+    assert order.idempotency_key is not None
+    async with AsyncSession(engine, expire_on_commit=False, autoflush=False) as session:
+        repo = PurchaseIdempotencyRepository(session)
+        async with UnitOfWork(session):
+            token = await repo.claim(order.idempotency_key, stale_after=timedelta(minutes=5))
+            assert token is not None
+            assert await repo.pin_renew_expire_at(
+                order.idempotency_key, expire_at, 30, None, token, subscription_id=subscription.id
+            )
+            return token
+
+
+def _resolve_command(inspected: RenewalRecoveryResult) -> RenewalRecoveryCommand:
+    assert inspected.pending is not None and inspected.panel is not None
+    assert inspected.available_action is not None
+    return RenewalRecoveryCommand(
+        order_id=inspected.order_id,
+        action=inspected.available_action,
+        expected_claim_at=inspected.pending.claimed_at,
+        expected_pinned_expire_at=inspected.pending.pinned_expire_at,
+        expected_panel_expire_at=inspected.panel.expire_at,
+        expected_panel_status=inspected.panel.status,
+        expected_reset_at=inspected.panel.reset_at,
+        expected_used_bytes=inspected.panel.used_bytes,
+        no_inflight=True,
+        reason="Verified provider and panel logs; no request is in flight",
+    )
+
+
+async def _pin_audit(engine: AsyncEngine, order_id: int) -> list[RenewalPinResolution]:
+    async with AsyncSession(engine, expire_on_commit=False) as session:
+        return list(
+            await session.scalars(
+                select(RenewalPinResolution).where(RenewalPinResolution.order_id == order_id)
+            )
+        )
+
+
+async def test_refunded_lost_renewal_restores_original_expiry_and_releases_fence(
+    quota_engine: AsyncEngine,
+) -> None:
+    panel = _Panel()
+    try:
+        async with _buyer(quota_engine) as buyer:
+            original = await _buy(quota_engine, panel, buyer, _purchase(buyer), enabled=True)
+            data, order_id = await _order(quota_engine, buyer, original)
+            assert data.idempotency_key is not None
+            payload = panel.store[original.remnawave_user_id]
+            payload["userTraffic"]["usedTrafficBytes"] = 80 * GB_TO_BYTES
+            panel.lose_renew_response = True
+            with pytest.raises(Exception, match="renewal applied, response lost"):
+                await _buy(quota_engine, panel, buyer, data, enabled=True)
+            await _status(
+                quota_engine, order_id, TransactionStatus.PAID, TransactionStatus.REFUNDED
+            )
+            inspected = await _recover_renewal(
+                quota_engine, panel, RenewalRecoveryCommand(order_id=order_id)
+            )
+            assert inspected.available_action == "restore_expiry"
+            command = _resolve_command(inspected)
+            writes = panel.writes
+            async with AsyncSession(quota_engine, expire_on_commit=False) as session:
+                listed = await ListTerminalRenewalsUseCase(
+                    RenewalRecoveryRepository(session), UnitOfWork(session)
+                ).system(10)
+                assert [item.order_id for item in listed] == [order_id]
+            with pytest.raises(ValueError, match="cannot still execute"):
+                await _recover_renewal(quota_engine, panel, replace(command, no_inflight=False))
+            with pytest.raises(ValueError, match="evidence changed"):
+                await _recover_renewal(
+                    quota_engine, panel, replace(command, expected_used_bytes=81 * GB_TO_BYTES)
+                )
+            assert panel.writes == writes
+            # The compensating PATCH can itself lose a response. Its pin and
+            # lack of an audit entry must survive until a fresh inspection.
+            panel.lose_renew_response = True
+            with pytest.raises(Exception, match="renewal applied, response lost"):
+                await _recover_renewal(quota_engine, panel, command)
+            assert await _pin_audit(quota_engine, order_id) == []
+            async with AsyncSession(quota_engine) as session:
+                assert await SubscriptionRepository(session).has_pending_cycle_renewal(
+                    original.remnawave_user_id
+                )
+            verified = await _recover_renewal(
+                quota_engine, panel, RenewalRecoveryCommand(order_id=order_id)
+            )
+            assert verified.available_action == "verify"
+            command = _resolve_command(verified)
+            writes = panel.writes
+            assert (await _recover_renewal(quota_engine, panel, command)).outcome == "resolved"
+            assert (
+                await _recover_renewal(quota_engine, panel, command)
+            ).outcome == "already_resolved"
+            assert panel.writes == writes
+            audit = await _pin_audit(quota_engine, order_id)
+            assert len(audit) == 1
+            assert audit[0].order_status == "REFUNDED"
+            assert audit[0].paid_expire_at == original.expire_at
+            assert audit[0].used_before == audit[0].used_after == 80 * GB_TO_BYTES
+            assert panel.resets == 0
+            async with AsyncSession(quota_engine, expire_on_commit=False) as session:
+                repo = SubscriptionRepository(session)
+                assert not await repo.has_pending_cycle_renewal(original.remnawave_user_id)
+                stored = await repo.get_by_id(original.id)
+                assert stored.expire_at == original.expire_at
+                assert stored.traffic_cycle_next_at == original.traffic_cycle_next_at
+                # A redelivered native refund rollback has nothing left to undo.
+                rollback = PurchaseRollbackService(
+                    repo,
+                    UserRepository(session),
+                    SubscriptionLifecycleService(repo, CreditSegmentRepository(session)),
+                    PanelSubscriptionRevoker(repo, panel.sdk),
+                    PricingRepository(session),
+                    panel.sdk,
+                    PurchaseIdempotencyRepository(session),
+                    RecordingEventPublisher(),
+                    UnitOfWork(session),
+                )
+                refund = PurchaseRollbackDto(
+                    purchase_type=PurchaseType.RENEW,
+                    target_subscription_id=original.id,
+                    fulfilled_subscription_id=None,
+                    duration_days=30,
+                    price_paid=data.price_paid,
+                    currency=data.currency,
+                    has_later_paid_order=False,
+                    idempotency_key=data.idempotency_key,
+                )
+                assert (await rollback.preview(refund)).available
+                await rollback.rollback(buyer, refund)
+                assert panel.writes == writes
+            with pytest.raises(OrderNotPaidError):
+                await _buy(quota_engine, panel, buyer, data, enabled=True)
+            renewed = await _buy(
+                quota_engine,
+                panel,
+                buyer,
+                _purchase(buyer, PurchaseType.RENEW, target=original.id),
+                enabled=True,
+            )
+            assert abs(renewed.expire_at - original.expire_at - timedelta(days=30)) < timedelta(
+                milliseconds=2
+            )
+            assert (
+                panel.resets == 0 and payload["userTraffic"]["usedTrafficBytes"] == 80 * GB_TO_BYTES
+            )
+    finally:
+        await panel.close()
+
+
+@pytest.mark.parametrize("terminal", [TransactionStatus.CANCELED, TransactionStatus.FAILED])
+async def test_late_payment_after_terminal_resolution_uses_fresh_claim(
+    quota_engine: AsyncEngine,
+    terminal: TransactionStatus,
+) -> None:
+    panel = _Panel()
+    try:
+        async with _buyer(quota_engine) as buyer:
+            original = await _buy(quota_engine, panel, buyer, _purchase(buyer), enabled=True)
+            data, order_id = await _order(quota_engine, buyer, original)
+            assert data.idempotency_key is not None
+            old_pin = original.expire_at + timedelta(days=30)
+            old_token = await _pin(quota_engine, data, original, old_pin)
+            # Simulate the confirmed terminal state. Native CANCELED/FAILED
+            # can still be superseded by a verified late provider payment.
+            await _status(quota_engine, order_id, TransactionStatus.PAID, terminal)
+            command = _resolve_command(
+                await _recover_renewal(
+                    quota_engine, panel, RenewalRecoveryCommand(order_id=order_id)
+                )
+            )
+            assert command.action == "verify"
+            assert (await _recover_renewal(quota_engine, panel, command)).outcome == "resolved"
+            intermediate = await _buy(
+                quota_engine,
+                panel,
+                buyer,
+                _purchase(buyer, PurchaseType.RENEW, target=original.id),
+                enabled=True,
+            )
+            await _status(quota_engine, order_id, terminal, TransactionStatus.PAID)
+            async with AsyncSession(quota_engine, expire_on_commit=False) as session:
+                async with UnitOfWork(session):
+                    fresh_token = await PurchaseIdempotencyRepository(session).claim(
+                        data.idempotency_key, stale_after=timedelta(minutes=5)
+                    )
+                    assert fresh_token is not None and fresh_token != old_token
+                with pytest.raises(SupersededError):
+                    async with UnitOfWork(session):
+                        await PurchaseIdempotencyRepository(session).check_claim(
+                            data.idempotency_key, old_token
+                        )
+                async with UnitOfWork(session):
+                    await PurchaseIdempotencyRepository(session).release(
+                        data.idempotency_key, fresh_token
+                    )
+            restored = await _buy(quota_engine, panel, buyer, data, enabled=True)
+            assert abs(
+                restored.expire_at - intermediate.expire_at - timedelta(days=30)
+            ) < timedelta(milliseconds=2)
+            assert restored.traffic_cycle_anchor_at == original.traffic_cycle_anchor_at
+            assert panel.resets == 0
+            assert len(await _pin_audit(quota_engine, order_id)) == 1
+    finally:
+        await panel.close()
+
+
+async def test_terminal_renewal_refuses_new_paid_status_and_unrelated_panel_expiry(
+    quota_engine: AsyncEngine,
+) -> None:
+    panel = _Panel()
+    try:
+        async with _buyer(quota_engine) as buyer:
+            original = await _buy(quota_engine, panel, buyer, _purchase(buyer), enabled=True)
+            data, order_id = await _order(quota_engine, buyer, original)
+            pinned = original.expire_at + timedelta(days=30)
+            await _pin(quota_engine, data, original, pinned)
+            await _status(
+                quota_engine, order_id, TransactionStatus.PAID, TransactionStatus.CANCELED
+            )
+            command = _resolve_command(
+                await _recover_renewal(
+                    quota_engine, panel, RenewalRecoveryCommand(order_id=order_id)
+                )
+            )
+            await _status(
+                quota_engine, order_id, TransactionStatus.CANCELED, TransactionStatus.PAID
+            )
+            writes = panel.writes
+            with pytest.raises(ValueError, match="order_not_terminal"):
+                await _recover_renewal(quota_engine, panel, command)
+            await _status(
+                quota_engine, order_id, TransactionStatus.PAID, TransactionStatus.REFUNDED
+            )
+            panel.store[original.remnawave_user_id]["expireAt"] = (
+                pinned + timedelta(days=1)
+            ).isoformat()
+            held = await _recover_renewal(
+                quota_engine, panel, RenewalRecoveryCommand(order_id=order_id)
+            )
+            assert held.outcome == "held" and held.blocker == "projection_mismatch"
+            assert panel.writes == writes and await _pin_audit(quota_engine, order_id) == []
+            async with AsyncSession(quota_engine) as session:
+                assert await SubscriptionRepository(session).has_pending_cycle_renewal(
+                    original.remnawave_user_id
+                )
+    finally:
+        await panel.close()
+
+
+async def test_terminal_lapsed_renewal_disables_unpaid_extension_and_next_payment_restarts(
+    quota_engine: AsyncEngine,
+) -> None:
+    panel = _Panel()
+    try:
+        async with _buyer(quota_engine) as buyer:
+            original = await _buy(quota_engine, panel, buyer, _purchase(buyer), enabled=True)
+            past = datetime_now() - timedelta(days=1)
+            async with AsyncSession(quota_engine, expire_on_commit=False) as session:
+                await session.execute(
+                    update(Subscription)
+                    .where(Subscription.id == original.id)
+                    .values(expire_at=past, status=SubscriptionStatus.EXPIRED)
+                )
+                await session.commit()
+                original = await SubscriptionRepository(session).get_by_id(original.id)
+            data, order_id = await _order(quota_engine, buyer, original)
+            pinned = datetime_now() + timedelta(days=30)
+            await _pin(quota_engine, data, original, pinned)
+            payload = panel.store[original.remnawave_user_id]
+            payload["expireAt"] = pinned.isoformat()
+            payload["status"] = "ACTIVE"
+            payload["userTraffic"]["usedTrafficBytes"] = 100 * GB_TO_BYTES
+            await _status(
+                quota_engine, order_id, TransactionStatus.PAID, TransactionStatus.REFUNDED
+            )
+            command = _resolve_command(
+                await _recover_renewal(
+                    quota_engine, panel, RenewalRecoveryCommand(order_id=order_id)
+                )
+            )
+            assert command.action == "disable_expired"
+            result = await _recover_renewal(quota_engine, panel, command)
+            assert result.outcome == "resolved" and payload["status"] == "DISABLED"
+            async with AsyncSession(quota_engine) as session:
+                stored = await SubscriptionRepository(session).get_by_id(original.id)
+                assert stored.disabled_by_expiry and stored.expire_at == past
+                assert not await SubscriptionRepository(session).has_pending_cycle_renewal(
+                    original.remnawave_user_id
+                )
+            assert (
+                panel.resets == 0
+                and payload["userTraffic"]["usedTrafficBytes"] == 100 * GB_TO_BYTES
+            )
+            renewed = await _buy(
+                quota_engine,
+                panel,
+                buyer,
+                _purchase(buyer, PurchaseType.RENEW, target=original.id),
+                enabled=True,
+            )
+            assert renewed.traffic_cycle_next_at == renewed.traffic_cycle_anchor_at
+            assert not renewed.disabled_by_expiry
+            assert await _run(quota_engine, panel, renewed.id) == "applied"
+            assert panel.resets == 1
     finally:
         await panel.close()

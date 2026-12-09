@@ -124,7 +124,7 @@ class PurchaseRollbackService:
     async def preview(self, data: PurchaseRollbackDto) -> RollbackPreviewDto:
         old_term_expired = False
         async with self._uow:
-            if await self._pending_renewal(data) is not None:
+            if await self._resolved_refund(data) or await self._pending_renewal(data) is not None:
                 return RollbackPreviewDto(
                     available=True, blocked_reason=None, old_term_expired=False
                 )
@@ -165,8 +165,18 @@ class PurchaseRollbackService:
         ):
             await self._rollback(actor, data)
 
+    async def _resolved_refund(self, data: PurchaseRollbackDto) -> bool:
+        return (
+            data.purchase_type is PurchaseType.RENEW
+            and data.fulfilled_subscription_id is None
+            and data.idempotency_key is not None
+            and await self._idempotency.resolved_terminal_renewal(data.idempotency_key)
+        )
+
     async def _rollback(self, actor: Actor, data: PurchaseRollbackDto) -> None:
         async with self._uow:
+            if await self._resolved_refund(data):
+                return
             pending = await self._pending_renewal(data)
         if pending is not None:
             await self._undo_pending_renewal(data, *pending)
@@ -202,7 +212,7 @@ class PurchaseRollbackService:
             await self._undo_managed_pin(target, pinned)
             logger.warning(
                 "Managed subscription '{}' has an unfinished refunded renewal; "
-                "requires explicit reconciliation before release",
+                "verify and release its claim with renewal-resolve",
                 target.id,
             )
             return

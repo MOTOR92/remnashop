@@ -23,6 +23,8 @@ _CHECK_NAMES: Final[frozenset[str]] = frozenset(
         "ck_plans_discount_percent_range",
         "ck_plans_discount_purchase_limit_positive",
         "ck_referrals_level_range",
+        "ck_renewal_pin_resolutions_action",
+        "ck_renewal_pin_resolutions_terminal_order",
         "ck_subscriptions_traffic_cycle_grid",
         "ck_traffic_cycle_resets_traffic_cycle_reset_confirmed",
         "ck_traffic_cycle_resets_traffic_cycle_reset_state",
