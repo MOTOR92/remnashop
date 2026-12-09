@@ -13,7 +13,7 @@ class TrafficCycleReset(BaseSql):
     __table_args__ = (
         UniqueConstraint("remnawave_user_id", "due_at", name="ux_traffic_cycle_reset_due"),
         CheckConstraint(
-            "state IN ('attempted', 'confirmed', 'applied', 'review')",
+            "state IN ('attempted', 'confirmed', 'applied', 'review', 'retired')",
             name="traffic_cycle_reset_state",
         ),
         CheckConstraint(

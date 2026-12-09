@@ -5,7 +5,7 @@ from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Final, Optional
-from uuid import uuid4
+from uuid import UUID, uuid4
 import httpx
 import pytest
 from remnapy import RemnawaveSDK
@@ -18,6 +18,7 @@ from app.core.constants import GB_TO_BYTES
 from app.core.db.models.subscription import Subscription
 from app.core.db.models.subscription_purchase_idempotency import SubscriptionPurchaseIdempotency
 from app.core.db.models.traffic_cycle_reset import TrafficCycleReset
+from app.core.db.models.traffic_cycle_resolution import TrafficCycleResolution
 from app.core.db.models.transaction import Transaction
 from app.core.db.models.user import User
 from app.core.db.panel_profile_locks import PROFILE_LOCK_ENGINE_KEY, PanelProfileBusyError
@@ -40,10 +41,18 @@ from app.modules.subscriptions.panel_sync import from_panel
 from app.modules.subscriptions.profile_guard import guard_in_transaction, profile_guard
 from app.modules.subscriptions.repository import SubscriptionRepository
 from app.modules.subscriptions.revoker import PanelSubscriptionRevoker
+from app.modules.subscriptions.traffic_cycle_operations import (
+    ReviewTrafficCycleDto,
+    TrafficCycleReview,
+)
 from app.modules.subscriptions.traffic_cycle_repository import TrafficCycleRepository
 from app.modules.subscriptions.traffic_grid import next_point, on_grid, period_for, reset_proof
 from app.modules.subscriptions.usecases.purchase_subscription import PurchaseSubscriptionUseCase
 from app.modules.subscriptions.usecases.reset_paid_traffic_cycle import ResetPaidTrafficCycleUseCase
+from app.modules.subscriptions.usecases.resolve_traffic_cycle import (
+    ListTrafficCycleReviewsUseCase,
+    ResolveTrafficCycleResetUseCase,
+)
 from app.modules.subscriptions.usecases.sweep_traffic_cycles import SweepTrafficCyclesUseCase
 from app.modules.subscriptions.usecases.sync_subscription_status import (
     SyncSubscriptionStatusUseCase,
@@ -712,6 +721,215 @@ async def test_early_renew_cannot_change_existing_quota(quota_engine: AsyncEngin
                 await _buy(quota_engine, panel, buyer, order, enabled=True)
             assert panel.store[original.remnawave_user_id]["trafficLimitBytes"] == 100 * GB_TO_BYTES
             assert panel.resets == 0
+    finally:
+        await panel.close()
+
+
+def _resolver(session: AsyncSession, panel: _Panel) -> ResolveTrafficCycleResetUseCase:
+    return ResolveTrafficCycleResetUseCase(
+        SubscriptionRepository(session),
+        TrafficCycleRepository(session),
+        panel.sdk,
+        _case(session, panel.sdk),
+        UnitOfWork(session),
+    )
+
+
+async def _review_attempt(
+    engine: AsyncEngine,
+    subscription: SubscriptionDto,
+    *,
+    reason: str = "outcome_unconfirmed",
+    marker: Optional[datetime] = None,
+) -> TrafficCycleReview:
+    assert subscription.traffic_cycle_next_at is not None
+    async with AsyncSession(engine, expire_on_commit=False, autoflush=False) as session:
+        repo = TrafficCycleRepository(session)
+        attempt_id = await repo.claim(
+            subscription_id=subscription.id,
+            owner_id=subscription.user_id,
+            panel_id=subscription.remnawave_user_id,
+            due=subscription.traffic_cycle_next_at,
+            now=datetime_now() - timedelta(minutes=3),
+            previous_reset=marker,
+        )
+        attempt = await repo.open_reset(subscription.remnawave_user_id)
+        assert attempt is not None and attempt.id == attempt_id
+        await repo.review(attempt, reason)
+        result = repo.review_snapshot(attempt)
+        await session.commit()
+        return result
+
+
+async def _review_rows(engine: AsyncEngine) -> list[TrafficCycleReview]:
+    async with AsyncSession(engine, expire_on_commit=False) as session:
+        return await ListTrafficCycleReviewsUseCase(
+            TrafficCycleRepository(session), UnitOfWork(session)
+        ).system(100)
+
+
+async def _audit(engine: AsyncEngine, attempt_id: UUID) -> list[TrafficCycleResolution]:
+    async with AsyncSession(engine, expire_on_commit=False) as session:
+        return list(
+            await session.scalars(
+                select(TrafficCycleResolution)
+                .where(TrafficCycleResolution.reset_id == attempt_id)
+                .order_by(TrafficCycleResolution.resolved_at)
+            )
+        )
+
+
+async def test_review_accept_late_proof_never_resets_existing_usage(
+    quota_engine: AsyncEngine,
+) -> None:
+    panel = _Panel()
+    try:
+        async with _profile(
+            quota_engine,
+            panel.sdk,
+            due_offset=timedelta(minutes=-5),
+            status=SubscriptionStatus.LIMITED,
+        ) as subscription:
+            review = await _review_attempt(quota_engine, subscription)
+            marker = review.attempted_at + timedelta(seconds=1)
+            payload = panel.store[subscription.remnawave_user_id]
+            payload["lastTrafficResetAt"] = marker.isoformat()
+            payload["status"] = "ACTIVE"
+            payload["userTraffic"]["usedTrafficBytes"] = 5 * GB_TO_BYTES
+            assert review in await _review_rows(quota_engine)
+            data = ReviewTrafficCycleDto(
+                attempt_id=review.attempt_id,
+                action="accept",
+                expected_attempted_at=review.attempted_at,
+                expected_reset_at=marker,
+                reason="Verified delayed reset marker",
+            )
+            async with AsyncSession(quota_engine, expire_on_commit=False) as session:
+                resolver = _resolver(session, panel)
+                inspected = await resolver.system(
+                    ReviewTrafficCycleDto(attempt_id=review.attempt_id)
+                )
+                assert inspected.observed_reset_at == marker
+                assert inspected.used_traffic_bytes == 5 * GB_TO_BYTES
+                assert inspected.projection_matches and not inspected.retry_eligible
+                with pytest.raises(ValueError, match="evidence or paid projection"):
+                    await resolver.system(replace(data, expected_reset_at=None))
+                assert await _audit(quota_engine, review.attempt_id) == []
+                result = await resolver.system(data)
+                assert result.outcome == "applied"
+                assert result.attempt.state == "applied"
+                with pytest.raises(ValueError, match="no longer in review"):
+                    await resolver.system(data)
+            assert panel.resets == 0
+            assert payload["userTraffic"]["usedTrafficBytes"] == 5 * GB_TO_BYTES
+            audit = await _audit(quota_engine, review.attempt_id)
+            assert len(audit) == 1
+            assert audit[0].action == "accept"
+            assert audit[0].previous_attempted_at == review.attempted_at
+            assert audit[0].observed_reset_at == marker
+            assert audit[0].previous_failure_code == "outcome_unconfirmed"
+            assert await _review_rows(quota_engine) == []
+            async with AsyncSession(quota_engine) as session:
+                stored = await SubscriptionRepository(session).get_by_id(subscription.id)
+                assert stored.status is SubscriptionStatus.ACTIVE
+                assert stored.traffic_cycle_last_reset_at == marker
+                assert stored.traffic_cycle_next_at == review.due_at + timedelta(days=30)
+    finally:
+        await panel.close()
+
+
+async def test_operator_retry_is_fenced_and_recovered_after_lost_reply(
+    quota_engine: AsyncEngine,
+) -> None:
+    panel = _Panel(lose_response=True)
+    try:
+        async with _profile(
+            quota_engine, panel.sdk, due_offset=timedelta(minutes=-5)
+        ) as subscription:
+            review = await _review_attempt(quota_engine, subscription)
+            payload = panel.store[subscription.remnawave_user_id]
+            payload["userTraffic"]["usedTrafficBytes"] = 80 * GB_TO_BYTES
+            command = ReviewTrafficCycleDto(
+                attempt_id=review.attempt_id,
+                action="retry",
+                expected_attempted_at=review.attempted_at,
+                expected_reset_at=None,
+                reason="Verified panel logs: reset never executed",
+                no_inflight=True,
+                verified_not_applied=True,
+            )
+            async with AsyncSession(quota_engine, expire_on_commit=False) as session:
+                resolver = _resolver(session, panel)
+                inspected = await resolver.system(
+                    ReviewTrafficCycleDto(attempt_id=review.attempt_id)
+                )
+                assert inspected.retry_eligible
+                with pytest.raises(ValueError, match="cannot still execute"):
+                    await resolver.system(replace(command, no_inflight=False))
+                with pytest.raises(ValueError, match="Independent evidence"):
+                    await resolver.system(replace(command, verified_not_applied=False))
+                with pytest.raises(ValueError, match="attempt changed"):
+                    await resolver.system(replace(command, expected_attempted_at=datetime_now()))
+                marker = review.attempted_at + timedelta(seconds=1)
+                payload["lastTrafficResetAt"] = marker.isoformat()
+                with pytest.raises(ValueError, match="evidence or paid projection"):
+                    await resolver.system(command)
+                with pytest.raises(ValueError, match="Retry is unsafe"):
+                    await resolver.system(replace(command, expected_reset_at=marker))
+                payload["lastTrafficResetAt"] = None
+                assert panel.resets == 0
+                assert await _audit(quota_engine, review.attempt_id) == []
+                with pytest.raises(Exception, match="reset applied, response lost"):
+                    await resolver.system(command)
+            assert panel.resets == 1
+            audit = await _audit(quota_engine, review.attempt_id)
+            assert len(audit) == 1 and audit[0].action == "retry"
+            assert audit[0].previous_attempted_at == review.attempted_at
+            payload["userTraffic"]["usedTrafficBytes"] = 3 * GB_TO_BYTES
+            assert await _run(quota_engine, panel, subscription.id) == "applied"
+            assert await _run(quota_engine, panel, subscription.id) == "not_due"
+            assert panel.resets == 1
+            assert payload["userTraffic"]["usedTrafficBytes"] == 3 * GB_TO_BYTES
+    finally:
+        await panel.close()
+
+
+async def test_retire_expired_review_never_issues_or_claims_a_reset(
+    quota_engine: AsyncEngine,
+) -> None:
+    panel = _Panel()
+    try:
+        async with _profile(
+            quota_engine,
+            panel.sdk,
+            due_offset=timedelta(minutes=-5),
+            expiry_offset=timedelta(minutes=-1),
+            status=SubscriptionStatus.EXPIRED,
+        ) as subscription:
+            panel.store[subscription.remnawave_user_id]["status"] = "EXPIRED"
+            review = await _review_attempt(quota_engine, subscription)
+            async with AsyncSession(quota_engine, expire_on_commit=False) as session:
+                result = await _resolver(session, panel).system(
+                    ReviewTrafficCycleDto(
+                        attempt_id=review.attempt_id,
+                        action="retire",
+                        expected_attempted_at=review.attempted_at,
+                        expected_reset_at=None,
+                        reason="Paid term ended and no reset remains in flight",
+                        no_inflight=True,
+                    )
+                )
+                assert result.outcome == "retired" and result.attempt.state == "retired"
+                assert result.attempt.confirmed_at is None
+            assert panel.resets == 0
+            assert len(await _audit(quota_engine, review.attempt_id)) == 1
+            async with AsyncSession(quota_engine) as session:
+                stored = await SubscriptionRepository(session).get_by_id(subscription.id)
+                assert stored.traffic_cycle_last_reset_at is None
+                assert stored.traffic_cycle_next_at == review.due_at + timedelta(days=30)
+                assert not await SubscriptionRepository(session).has_open_cycle_reset(
+                    review.panel_id
+                )
     finally:
         await panel.close()
 

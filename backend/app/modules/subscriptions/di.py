@@ -87,6 +87,10 @@ from app.modules.subscriptions.usecases import (
     UpdateSubscriptionUseCase,
     WarnOfExpiryDisableUseCase,
 )
+from app.modules.subscriptions.usecases.resolve_traffic_cycle import (
+    ListTrafficCycleReviewsUseCase,
+    ResolveTrafficCycleResetUseCase,
+)
 from app.modules.users import SubscriptionRevoker
 
 
@@ -118,6 +122,8 @@ class SubscriptionsProvider(Provider):
         AdminListDevicesUseCase,
         AdminReissueSubscriptionUseCase,
         ResetPaidTrafficCycleUseCase,
+        ListTrafficCycleReviewsUseCase,
+        ResolveTrafficCycleResetUseCase,
         ResetSubscriptionTrafficUseCase,
         SetSubscriptionEnabledUseCase,
         ChangeSubscriptionPlanUseCase,

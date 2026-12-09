@@ -63,6 +63,7 @@ from app.core.db.models.subscription import Subscription
 from app.core.db.models.subscription_device_name import SubscriptionDeviceName
 from app.core.db.models.subscription_purchase_idempotency import SubscriptionPurchaseIdempotency
 from app.core.db.models.traffic_cycle_reset import TrafficCycleReset
+from app.core.db.models.traffic_cycle_resolution import TrafficCycleResolution
 from app.core.db.models.transaction import Transaction
 from app.core.db.models.user import User
 from app.core.db.models.user_registration import UserRegistration
@@ -137,6 +138,7 @@ __all__ = [
     "SubscriptionDeviceName",
     "SubscriptionPurchaseIdempotency",
     "TrafficCycleReset",
+    "TrafficCycleResolution",
     "Transaction",
     "User",
     "UserRegistration",

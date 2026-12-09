@@ -26,6 +26,7 @@ _CHECK_NAMES: Final[frozenset[str]] = frozenset(
         "ck_subscriptions_traffic_cycle_grid",
         "ck_traffic_cycle_resets_traffic_cycle_reset_confirmed",
         "ck_traffic_cycle_resets_traffic_cycle_reset_state",
+        "ck_traffic_cycle_resolutions_traffic_cycle_resolution_action",
         "ck_transactions_paid_has_paid_at",
         "ck_users_bonus_days_non_negative",
         "ck_users_email_lowercase",

@@ -66,6 +66,9 @@ from app.modules.subscriptions.ports import (
 from app.modules.subscriptions.repository import SubscriptionRepository
 from app.modules.subscriptions.rollback import PurchaseRollbackService
 from app.modules.subscriptions.stats_repository import SubscriptionStatsRepository
+from app.modules.subscriptions.traffic_cycle_operations import (
+    ReviewTrafficCycleDto,
+)
 from app.modules.subscriptions.traffic_grid import assert_cycle_purchase_compatible
 from app.modules.subscriptions.traffic_reset import next_traffic_reset
 from app.modules.subscriptions.unlimited import is_unlimited_expiry
@@ -84,6 +87,10 @@ from app.modules.subscriptions.usecases import (
     PurchaseSubscriptionUseCase,
     ReissueSubscriptionUseCase,
     RenameDeviceUseCase,
+)
+from app.modules.subscriptions.usecases.resolve_traffic_cycle import (
+    ListTrafficCycleReviewsUseCase,
+    ResolveTrafficCycleResetUseCase,
 )
 
 __all__ = [
@@ -109,6 +116,7 @@ __all__ = [
     "ListDevicesUseCase",
     "ListOwnActiveSubscriptionsUseCase",
     "ListOwnSubscriptionsUseCase",
+    "ListTrafficCycleReviewsUseCase",
     "LiveSubscriptionDto",
     "NodeConnectionLostEvent",
     "NodeConnectionRestoredEvent",
@@ -134,6 +142,8 @@ __all__ = [
     "ReissueSubscriptionUseCase",
     "RenameDeviceDto",
     "RenameDeviceUseCase",
+    "ResolveTrafficCycleResetUseCase",
+    "ReviewTrafficCycleDto",
     "RollbackPreviewDto",
     "SubscriptionAddOnGrantedEvent",
     "SubscriptionChangedEvent",
