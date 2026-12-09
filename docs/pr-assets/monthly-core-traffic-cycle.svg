@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="478" viewBox="0 0 1040 478" role="img" aria-labelledby="title desc">
+<title id="title">Monthly (Core): a subscription renewal preserves the original 30-day traffic cycle</title>
+<desc id="desc">A customer purchases 90 days with 200 GB every 30 days. On day 20 they renew for 30 more days, after consuming 150 GB. The remaining 50 GB is preserved, expiry moves to day 120, and resets remain on days 30, 60 and 90. No reset occurs at expiry.</desc>
+<rect x="1" y="1" width="1038" height="476" rx="18" fill="#0d1117" stroke="#30363d"/>
+<g font-family="system-ui, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif">
+<text x="36" y="45" font-size="26" font-weight="650" fill="#f0f6fc">Monthly (Core)</text>
+<text x="36" y="70" font-size="16" fill="#8b949e">Independent subscription and traffic cycles</text>
+<text x="1004" y="45" font-size="17" font-weight="600" text-anchor="end" fill="#7ee787">200 GB / 30 days</text>
+<line x1="36" y1="91" x2="1004" y2="91" stroke="#30363d"/>
+<text x="36" y="121" font-size="13" font-weight="600" fill="#8b949e" letter-spacing="1.2">PAID SUBSCRIPTION TERM</text>
+<rect x="36" y="136" width="726" height="50" rx="7" fill="#17283c" stroke="#375b82"/>
+<rect x="762" y="136" width="242" height="50" rx="7" fill="#213c5c" stroke="#58a6ff"/>
+<text x="399" y="157" font-size="18" font-weight="600" text-anchor="middle" fill="#e6edf3">90 days</text>
+<text x="399" y="174" font-size="12" text-anchor="middle" fill="#9eb8d4">Initial purchase</text>
+<text x="883" y="157" font-size="18" font-weight="600" text-anchor="middle" fill="#79c0ff">+30 days</text>
+<text x="883" y="174" font-size="12" text-anchor="middle" fill="#9eb8d4">Renewal</text>
+<path d="M197.33 186V295" stroke="#d29922" stroke-width="2" stroke-dasharray="4 5"/>
+<circle cx="197.33" cy="186" r="4" fill="#e3b341"/>
+<rect x="216" y="198" width="788" height="65" rx="8" fill="#1e1a12" stroke="#5d4a25"/>
+<text x="232" y="220" font-size="15" font-weight="650" fill="#e3b341">Day 20 · Early renewal</text>
+<text x="232" y="241" font-size="15" fill="#e6edf3">150 GB used · 50 GB remaining</text>
+<text x="984" y="220" font-size="14" text-anchor="end" font-weight="600" fill="#e3b341">Expiry: Day 90 → Day 120</text>
+<text x="984" y="241" font-size="14" text-anchor="end" fill="#e6edf3">No traffic reset</text>
+<text x="36" y="285" font-size="13" font-weight="600" fill="#8b949e" letter-spacing="1.2">TRAFFIC ALLOWANCE</text>
+<rect x="38" y="296" width="238" height="69" rx="7" fill="#132820" stroke="#28503a"/><text x="157" y="322" font-size="19" font-weight="650" text-anchor="middle" fill="#7ee787">200 GB</text><text x="157" y="345" font-size="14" text-anchor="middle" fill="#a5d6b7">Cycle 1 · 30 days</text><rect x="280" y="296" width="238" height="69" rx="7" fill="#132820" stroke="#28503a"/><text x="399" y="322" font-size="19" font-weight="650" text-anchor="middle" fill="#7ee787">200 GB</text><text x="399" y="345" font-size="14" text-anchor="middle" fill="#a5d6b7">Cycle 2 · 30 days</text><rect x="522" y="296" width="238" height="69" rx="7" fill="#132820" stroke="#28503a"/><text x="641" y="322" font-size="19" font-weight="650" text-anchor="middle" fill="#7ee787">200 GB</text><text x="641" y="345" font-size="14" text-anchor="middle" fill="#a5d6b7">Cycle 3 · 30 days</text><rect x="764" y="296" width="238" height="69" rx="7" fill="#132820" stroke="#28503a"/><text x="883" y="322" font-size="19" font-weight="650" text-anchor="middle" fill="#7ee787">200 GB</text><text x="883" y="345" font-size="14" text-anchor="middle" fill="#a5d6b7">Cycle 4 · 30 days</text>
+<path d="M36 369v9" stroke="#8b949e"/><text x="36" y="397" font-size="15" font-weight="600" text-anchor="start" fill="#e6edf3">Day 0</text><text x="36" y="415" font-size="13" text-anchor="start" fill="#8b949e">Purchase</text><path d="M278 369v9" stroke="#8b949e"/><text x="278" y="397" font-size="15" font-weight="600" text-anchor="middle" fill="#e6edf3">Day 30</text><text x="278" y="415" font-size="13" text-anchor="middle" fill="#7ee787">Reset</text><path d="M520 369v9" stroke="#8b949e"/><text x="520" y="397" font-size="15" font-weight="600" text-anchor="middle" fill="#e6edf3">Day 60</text><text x="520" y="415" font-size="13" text-anchor="middle" fill="#7ee787">Reset</text><path d="M762 369v9" stroke="#8b949e"/><text x="762" y="397" font-size="15" font-weight="600" text-anchor="middle" fill="#e6edf3">Day 90</text><text x="762" y="415" font-size="13" text-anchor="middle" fill="#7ee787">Reset</text><path d="M1004 369v9" stroke="#8b949e"/><text x="1004" y="397" font-size="15" font-weight="600" text-anchor="end" fill="#e6edf3">Day 120</text><text x="1004" y="415" font-size="13" text-anchor="end" fill="#8b949e">Expiry · no reset</text>
+<line x1="36" y1="433" x2="1004" y2="433" stroke="#30363d"/>
+<text x="520" y="457" font-size="15" text-anchor="middle" fill="#c9d1d9">Early renewal extends the paid term; the traffic counter and original reset schedule are preserved.</text>
+</g></svg>
