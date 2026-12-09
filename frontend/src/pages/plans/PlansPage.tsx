@@ -16,6 +16,7 @@ import {
   Power,
   PowerOff,
   ShieldCheck,
+  SlidersHorizontal,
   Trash2,
 } from "lucide-react";
 import { useState } from "react";
@@ -25,6 +26,7 @@ import { deletePlan, listPlans, type Plan, reorderPlans, updatePlan } from "@ent
 import { useAnchorCurrency } from "@entities/pricing/use-anchor-currency";
 import { usePermissions } from "@entities/user/use-current-user";
 import { PlanAccessDialog } from "@features/plan-access/PlanAccessDialog";
+import { ConstructorSettingsDialog } from "@features/plan-constructor/ConstructorSettingsDialog";
 import { PlanDiscountDialog } from "@features/plan-discount/PlanDiscountDialog";
 import { PlanEditDialog } from "@features/plan-edit/PlanEditDialog";
 import { getErrorMessage } from "@shared/api/http";
@@ -50,6 +52,7 @@ export function PlansPage() {
   const [editingPlan, setEditingPlan] = useState<Plan | null | "new">(null);
   const [accessPlan, setAccessPlan] = useState<Plan | null>(null);
   const [discountPlan, setDiscountPlan] = useState<Plan | null>(null);
+  const [constructorOpen, setConstructorOpen] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<Plan | null>(null);
   const sensors = useSensors(
     useSensor(MouseSensor, { activationConstraint: { distance: 8 } }),
@@ -141,6 +144,12 @@ export function PlansPage() {
             onSelect={setFilter}
           />
         </div>
+        {canUpdate && state.kind === "ready" && (
+          <Button variant="secondary" type="button" onClick={() => setConstructorOpen(true)}>
+            <SlidersHorizontal className="size-4" />
+            {t("plans.constructor.title")}
+          </Button>
+        )}
         {canCreate && (
           <Button variant="glassAccent" type="button" onClick={() => setEditingPlan("new")} className="ml-auto">
             <Plus className="size-4" />
@@ -215,6 +224,10 @@ export function PlansPage() {
       )}
       </LoadGate>
       </div>
+
+      {constructorOpen && state.kind === "ready" && (
+        <ConstructorSettingsDialog plans={state.data} onClose={() => setConstructorOpen(false)} />
+      )}
 
       {editingPlan !== null && (
         <PlanEditDialog

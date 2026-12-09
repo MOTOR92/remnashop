@@ -17,6 +17,7 @@ from app.core.enums import (
     PlanType,
     RoundingMode,
 )
+from app.modules.plans.constructor import ConstructorCatalogDto, ConstructorSettingsDto
 from app.modules.plans.dto import DEFAULT_PLAN_ICON_EMOJI_FALLBACK, DEFAULT_PLAN_ICON_EMOJI_ID
 from app.modules.pricing import PinnedPriceAction, PriceAdjustMode, PriceAdjustScope
 
@@ -28,6 +29,15 @@ PLAN_ICON_EMOJI_ID_MAX_LENGTH: Final[int] = 32
 PLAN_ICON_EMOJI_FALLBACK_MAX_LENGTH: Final[int] = 32
 PLAN_NAME_MAX_LENGTH: Final[int] = 32
 PLAN_DESCRIPTION_MAX_LENGTH: Final[int] = 1024
+
+
+class ConstructorSettingsRequest(ConstructorSettingsDto):
+    pass
+
+
+class ConstructorSettingsResponse(ResponseModel):
+    enabled: bool
+    catalog: Optional[ConstructorCatalogDto]
 
 
 class PlanPriceResponse(ResponseModel):

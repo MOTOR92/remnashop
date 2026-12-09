@@ -1048,6 +1048,7 @@
         "reset": "Loyalty settings reset"
       },
       "PlanChangedEvent": {
+        "constructor": "Constructor catalog changed",
         "create": "Plan created",
         "update": "Plan changed",
         "delete": "Plan deleted",
@@ -3828,6 +3829,24 @@
     "resume": "Enable"
   },
   "plans": {
+    "constructor": {
+      "title": "Plan constructor",
+      "subtitle": "Group native plans by traffic, devices and options",
+      "enabled": "Enable constructor",
+      "enabledHint": "When disabled, customers see the ordinary catalog.",
+      "options": "Options",
+      "optionId": "Option ID",
+      "optionLabel": "Option label",
+      "variants": "Plan variants",
+      "variantsHint": "Prices, entitlements and sales availability stay in the native plans. Deactivate a plan to remove it from sale; removing its grouping only returns it to the ordinary catalog.",
+      "search": "Name, ID, traffic or devices",
+      "selectedOnly": "Included only",
+      "missingPlan": "Unavailable plan #{{id}}",
+      "limits": "{{traffic}} GB · {{devices}} devices",
+      "include": "Include",
+      "saved": "Constructor settings saved.",
+      "error": "Failed to save constructor settings."
+    },
     "title": "Plans",
     "empty": "No plans",
     "reorderError": "Failed to reorder plans.",
@@ -5135,6 +5154,7 @@
     "PAYMENTS_DISABLED": "Payments are temporarily unavailable.",
     "PERMISSION_DENIED": "You don’t have permission for this.",
     "PERMISSION_NOT_GRANTABLE": "Some of these permissions can’t be granted.",
+    "PLAN_CONSTRUCTOR_INVALID": "The constructor contains an invalid or ambiguous plan variant.",
     "PLAN_DISCOUNT_WINDOW_INVALID": "The discount must start before it ends.",
     "PLAN_DURATION_DUPLICATE": "This duration is already in the plan.",
     "PLAN_DURATION_NOT_FOUND": "The plan has no such duration.",

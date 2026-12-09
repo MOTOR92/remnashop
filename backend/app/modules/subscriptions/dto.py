@@ -22,7 +22,7 @@ from app.core.enums import (
     SubscriptionStatus,
     UpperStrEnum,
 )
-from app.modules.plans import PlanDto
+from app.modules.plans import ConstructorCatalogDto, PlanDto
 from app.modules.subscriptions.events import PanelSyncDirection, StatusSyncSource
 from app.modules.subscriptions.unlimited import is_unlimited_expiry
 
@@ -698,12 +698,14 @@ class ListActivePlansDto:
     plan_code: Optional[str] = None
     # the catalog shrinks to that subscription's plan, whatever its availability
     renew_subscription_id: Optional[int] = None
+    include_constructor: bool = False
 
 
 @dataclass(frozen=True, kw_only=True)
 class PlanCatalogDto:
     plans: list[CatalogPlanDto]
     anchor_currency: Currency
+    constructor_catalog: Optional[ConstructorCatalogDto] = None
 
 
 @dataclass(frozen=True, kw_only=True)

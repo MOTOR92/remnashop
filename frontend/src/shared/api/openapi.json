@@ -5426,6 +5426,132 @@
         "title": "ConsentChannel",
         "type": "string"
       },
+      "ConstructorCatalogDto": {
+        "properties": {
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/ConstructorOptionDto"
+            },
+            "maxItems": 64,
+            "title": "Options",
+            "type": "array"
+          },
+          "variants": {
+            "items": {
+              "$ref": "#/components/schemas/ConstructorVariantDto"
+            },
+            "maxItems": 10000,
+            "minItems": 1,
+            "title": "Variants",
+            "type": "array"
+          },
+          "version": {
+            "const": 1,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "options",
+          "variants"
+        ],
+        "title": "ConstructorCatalogDto",
+        "type": "object"
+      },
+      "ConstructorOptionDto": {
+        "properties": {
+          "id": {
+            "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label"
+        ],
+        "title": "ConstructorOptionDto",
+        "type": "object"
+      },
+      "ConstructorSettingsRequest": {
+        "properties": {
+          "catalog": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ConstructorCatalogDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled",
+          "catalog"
+        ],
+        "title": "ConstructorSettingsRequest",
+        "type": "object"
+      },
+      "ConstructorSettingsResponse": {
+        "properties": {
+          "catalog": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ConstructorCatalogDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled",
+          "catalog"
+        ],
+        "title": "ConstructorSettingsResponse",
+        "type": "object"
+      },
+      "ConstructorVariantDto": {
+        "properties": {
+          "option_ids": {
+            "items": {
+              "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}$",
+              "type": "string"
+            },
+            "maxItems": 64,
+            "title": "Option Ids",
+            "type": "array"
+          },
+          "plan_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Plan Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "plan_id",
+          "option_ids"
+        ],
+        "title": "ConstructorVariantDto",
+        "type": "object"
+      },
       "CopyLinkButton": {
         "properties": {
           "kind": {
@@ -8114,6 +8240,7 @@
           "PAYMENTS_DISABLED",
           "PERMISSION_DENIED",
           "PERMISSION_NOT_GRANTABLE",
+          "PLAN_CONSTRUCTOR_INVALID",
           "PLAN_DISCOUNT_WINDOW_INVALID",
           "PLAN_DURATION_DUPLICATE",
           "PLAN_DURATION_NOT_FOUND",
@@ -15044,6 +15171,16 @@
           "anchor_currency": {
             "$ref": "#/components/schemas/Currency"
           },
+          "constructor_catalog": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ConstructorCatalogDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/PublicPlanResponse"
@@ -15059,7 +15196,8 @@
         "required": [
           "items",
           "total",
-          "anchor_currency"
+          "anchor_currency",
+          "constructor_catalog"
         ],
         "title": "PublicPlanListResponse",
         "type": "object"

@@ -19,6 +19,7 @@ from app.core.enums import (
 )
 from app.core.security.connect_signature import sign_subscription_url
 from app.core.utils.telegram_text import PREMIUM_EMOJI_RE
+from app.modules.plans import ConstructorCatalogDto
 from app.modules.subscriptions.dto import (
     GetAvailableTrialDto,
     PanelCandidateState,
@@ -216,6 +217,7 @@ class PublicPlanListResponse(ResponseModel):
     items: list[PublicPlanResponse]
     total: int
     anchor_currency: Currency
+    constructor_catalog: Optional[ConstructorCatalogDto] = None
 
 
 class OwnSubscriptionResponse(ResponseModel):

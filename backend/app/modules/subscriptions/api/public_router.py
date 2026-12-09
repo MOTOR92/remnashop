@@ -50,13 +50,20 @@ async def list_active_plans(
 ) -> PublicPlanListResponse:
     catalog = await use_case(
         actor,
-        ListActivePlansDto(plan_code=plan_code, renew_subscription_id=renew_subscription_id),
+        ListActivePlansDto(
+            plan_code=plan_code,
+            renew_subscription_id=renew_subscription_id,
+            include_constructor=True,
+        ),
     )
     items = [
         PublicPlanResponse.model_validate(plan, from_attributes=True) for plan in catalog.plans
     ]
     return PublicPlanListResponse(
-        items=items, total=len(items), anchor_currency=catalog.anchor_currency
+        items=items,
+        total=len(items),
+        anchor_currency=catalog.anchor_currency,
+        constructor_catalog=catalog.constructor_catalog,
     )
 
 

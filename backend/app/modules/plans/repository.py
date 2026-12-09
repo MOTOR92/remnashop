@@ -9,13 +9,16 @@ from app.core.db.errors import constraint_name
 from app.core.db.filters import in_ids
 from app.core.db.models.active_locale import ActiveLocale
 from app.core.db.models.plan import Plan
+from app.core.db.models.plan_constructor_settings import PlanConstructorSettings
 from app.core.db.models.plan_duration import PlanDuration
 from app.core.db.models.plan_price_override import PlanPriceOverride
 from app.core.db.models.plan_translation import PlanTranslation
 from app.core.db.partial_update import apply_partial_update
+from app.core.db.singleton import SINGLETON_ID, get_or_create_singleton
 from app.core.enums import Currency, PlanAvailability
 from app.core.error_codes import ErrorCode
 from app.core.exceptions import ConflictError, NotFoundError
+from app.modules.plans.constructor import ConstructorCatalogDto, ConstructorSettingsDto
 from app.modules.plans.dto import (
     CreatePlanDto,
     PlanAccessDto,
@@ -41,6 +44,28 @@ _PLAN_DURATIONS_LOCK_KEY: Final[int] = 8221939
 class PlanRepository:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
+
+    async def get_constructor_settings(self) -> ConstructorSettingsDto:
+        row = await self.session.get(PlanConstructorSettings, SINGLETON_ID)
+        if row is None:
+            return ConstructorSettingsDto(enabled=False, catalog=None)
+        return ConstructorSettingsDto(
+            enabled=row.enabled,
+            catalog=(
+                ConstructorCatalogDto.model_validate(row.catalog)
+                if row.catalog is not None
+                else None
+            ),
+        )
+
+    async def set_constructor_settings(self, data: ConstructorSettingsDto) -> None:
+        await get_or_create_singleton(self.session, PlanConstructorSettings)
+        row = await self.session.get_one(
+            PlanConstructorSettings, SINGLETON_ID, with_for_update=True, populate_existing=True
+        )
+        row.enabled = data.enabled
+        row.catalog = data.catalog.model_dump(mode="json") if data.catalog is not None else None
+        await self.session.flush()
 
     async def _load_durations(self, plan_ids: list[int]) -> dict[int, list[PlanDurationDto]]:
         if not plan_ids:

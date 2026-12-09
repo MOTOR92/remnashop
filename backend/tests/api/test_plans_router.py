@@ -461,3 +461,70 @@ async def test_an_id_past_the_int32_range_is_a_validation_error_not_a_crash(
 
     assert response.status_code == 422
     assert response.json()["code"] == "REQUEST_INVALID"
+
+
+async def test_constructor_settings_api_permissions_and_projection(
+    client: httpx.AsyncClient,
+    user_repository: UserRepository,
+    session_repository: SessionRepository,
+    uow: UnitOfWork,
+    config: AppConfig,
+) -> None:
+    owner = await _token_for(Role.OWNER, user_repository, session_repository, uow, config)
+    user = await _token_for(Role.USER, user_repository, session_repository, uow, config)
+    admin = {"Authorization": f"Bearer {owner}"}
+    customer = {"Authorization": f"Bearer {user}"}
+    path = f"{API_V1}/plans/constructor-settings"
+    assert (await client.get(path, headers=customer)).status_code == 403
+    assert (await client.get(path, headers=admin)).json() == {"enabled": False, "catalog": None}
+    plan = await client.post(
+        f"{API_V1}/plans",
+        headers=admin,
+        json={
+            "name": "Constructor variant",
+            "type": "BOTH",
+            "traffic_limit": 150,
+            "device_limit": 4,
+        },
+    )
+    assert plan.status_code == 201
+    plan_id = plan.json()["id"]
+    patch = await client.patch(
+        f"{API_V1}/plans/{plan_id}",
+        headers=admin,
+        json={
+            "is_active": True,
+            "durations": [{"days": 30, "order_index": 0, "base_price": "10"}],
+            "squads": {
+                "internal_squads": ["11111111-1111-1111-1111-111111111111"],
+                "external_squad": None,
+            },
+        },
+    )
+    assert patch.status_code == 200
+    payload = {
+        "enabled": True,
+        "catalog": {
+            "version": 1,
+            "options": [],
+            "variants": [{"plan_id": plan_id, "option_ids": []}],
+        },
+    }
+    assert (await client.put(path, headers=customer, json=payload)).status_code == 403
+    result = await client.put(path, headers=admin, json=payload)
+    assert result.status_code == 200
+    assert result.json() == payload
+    public_path = f"{API_V1}/plans/catalog"
+    published = await client.get(public_path, headers=customer)
+    assert published.status_code == 200
+    assert published.json()["constructor_catalog"] == payload["catalog"]
+    assert published.json()["items"][0]["id"] == plan_id
+    by_code = await client.get(
+        public_path, headers=customer, params={"plan_code": plan.json()["public_code"]}
+    )
+    assert by_code.json()["constructor_catalog"] is None
+    disabled = {**payload, "enabled": False}
+    assert (await client.put(path, headers=admin, json=disabled)).status_code == 200
+    after = await client.get(public_path, headers=customer)
+    assert after.json()["constructor_catalog"] is None
+    assert after.json()["items"] == published.json()["items"]

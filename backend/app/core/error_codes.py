@@ -245,6 +245,7 @@ class ErrorCode(UpperStrEnum):
     PAYMENTS_DISABLED = auto()
     PERMISSION_DENIED = auto()
     PERMISSION_NOT_GRANTABLE = auto()
+    PLAN_CONSTRUCTOR_INVALID = auto()
     PLAN_DISCOUNT_WINDOW_INVALID = auto()
     PLAN_DURATION_DUPLICATE = auto()
     PLAN_DURATION_NOT_FOUND = auto()

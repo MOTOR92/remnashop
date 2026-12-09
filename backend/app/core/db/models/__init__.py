@@ -47,6 +47,7 @@ from app.core.db.models.payment_gateway import PaymentGateway
 from app.core.db.models.payment_method_markup import PaymentMethodMarkup
 from app.core.db.models.payment_waitlist import PaymentWaitlistEntry
 from app.core.db.models.plan import Plan
+from app.core.db.models.plan_constructor_settings import PlanConstructorSettings
 from app.core.db.models.plan_duration import PlanDuration
 from app.core.db.models.plan_price_override import PlanPriceOverride
 from app.core.db.models.plan_translation import PlanTranslation
@@ -119,6 +120,7 @@ __all__ = [
     "PaymentMethodMarkup",
     "PaymentWaitlistEntry",
     "Plan",
+    "PlanConstructorSettings",
     "PlanDuration",
     "PlanPriceOverride",
     "PlanTranslation",

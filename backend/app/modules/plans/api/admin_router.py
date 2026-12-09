@@ -12,6 +12,8 @@ from app.modules.plans.api.schemas import (
     AddOnListResponse,
     AddOnResponse,
     AdjustBasePricesRequest,
+    ConstructorSettingsRequest,
+    ConstructorSettingsResponse,
     CreateAddOnRequest,
     CreatePlanRequest,
     PlanListResponse,
@@ -30,6 +32,7 @@ from app.modules.plans.api.schemas import (
     UpdatePlanDiscountRequest,
     UpdatePlanRequest,
 )
+from app.modules.plans.constructor import ConstructorSettingsDto
 from app.modules.plans.dto import (
     AdjustBasePricesDto,
     CreateAddOnDto,
@@ -58,6 +61,7 @@ from app.modules.plans.usecases import (
     DeleteAddOnUseCase,
     DeletePlanUseCase,
     GetAddOnUseCase,
+    GetConstructorSettingsUseCase,
     GetPlanShareUrlsUseCase,
     GetPlanUseCase,
     GetPriceBookUseCase,
@@ -65,6 +69,7 @@ from app.modules.plans.usecases import (
     ListPlansUseCase,
     PreviewPricingChangeUseCase,
     ReorderPlansUseCase,
+    SetConstructorSettingsUseCase,
     SetMatrixPricesUseCase,
     SwitchAnchorCurrencyUseCase,
     UpdateAddOnUseCase,
@@ -124,6 +129,32 @@ def _parts(payload: PlanPartsRequest) -> PlanPartsDto:
 router = APIRouter(prefix="/plans", tags=["plans"])
 addons_router = APIRouter(prefix="/addons", tags=["addons"])
 pricing_router = APIRouter(prefix="/pricing", tags=["pricing"])
+
+
+@router.get("/constructor-settings", response_model=ConstructorSettingsResponse)
+@inject
+async def get_constructor_settings(
+    use_case: FromDishka[GetConstructorSettingsUseCase],
+    actor: Actor = Depends(require_admin),
+) -> ConstructorSettingsResponse:
+    return ConstructorSettingsResponse.model_validate(await use_case(actor), from_attributes=True)
+
+
+@router.put(
+    "/constructor-settings",
+    response_model=ConstructorSettingsResponse,
+    responses=error_responses(400),
+)
+@inject
+async def set_constructor_settings(
+    payload: ConstructorSettingsRequest,
+    use_case: FromDishka[SetConstructorSettingsUseCase],
+    actor: Actor = Depends(require_admin),
+) -> ConstructorSettingsResponse:
+    result = await use_case(
+        actor, ConstructorSettingsDto(enabled=payload.enabled, catalog=payload.catalog)
+    )
+    return ConstructorSettingsResponse.model_validate(result, from_attributes=True)
 
 
 @router.get("", response_model=PlanListResponse)

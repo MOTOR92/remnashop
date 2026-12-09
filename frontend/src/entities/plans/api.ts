@@ -65,3 +65,13 @@ export type PlanShareUrls = ApiSchema<"PlanShareUrlsResponse">;
 export function getPlanShareUrls(planId: number, signal?: AbortSignal): Promise<PlanShareUrls> {
   return apiGet<PlanShareUrls>(`/plans/${planId}/share`, signal);
 }
+
+export type ConstructorSettings = ApiSchema<"ConstructorSettingsResponse">;
+
+export function getConstructorSettings(signal?: AbortSignal): Promise<ConstructorSettings> {
+  return apiGet<ConstructorSettings>("/plans/constructor-settings", signal);
+}
+
+export function setConstructorSettings(payload: ApiSchema<"ConstructorSettingsRequest">): Promise<ConstructorSettings> {
+  return apiPut<ConstructorSettings, ApiSchema<"ConstructorSettingsRequest">>("/plans/constructor-settings", payload);
+}

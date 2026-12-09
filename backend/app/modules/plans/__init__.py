@@ -1,5 +1,6 @@
 from app.modules.plans.access import is_plan_purchasable_by
 from app.modules.plans.addon_repository import AddOnRepository
+from app.modules.plans.constructor import ConstructorCatalogDto, project_constructor_catalog
 from app.modules.plans.di import get_plans_providers
 from app.modules.plans.dto import (
     DEFAULT_PLAN_ICON_EMOJI_FALLBACK,
@@ -19,6 +20,7 @@ __all__ = [
     "DEFAULT_PLAN_ICON_EMOJI_ID",
     "AddOnRepository",
     "AnchorAmountRescaler",
+    "ConstructorCatalogDto",
     "LoyaltyThresholdRescaler",
     "PlanDto",
     "PlanReferenceCleaner",
@@ -26,4 +28,5 @@ __all__ = [
     "ScaledAmountDto",
     "get_plans_providers",
     "is_plan_purchasable_by",
+    "project_constructor_catalog",
 ]

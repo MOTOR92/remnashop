@@ -9,7 +9,7 @@ from app.core.exceptions import ValidationError
 from app.core.security.permissions import Permission
 from app.core.usecase import UseCase
 from app.core.utils.time import datetime_now
-from app.modules.plans import PlanDto, PlanRepository
+from app.modules.plans import PlanDto, PlanRepository, project_constructor_catalog
 from app.modules.pricing import (
     CurrencyRateTable,
     PricingRepository,
@@ -152,6 +152,18 @@ class ListActivePlansUseCase(UseCase[ListActivePlansDto, PlanCatalogDto, UserDto
                 if plan.discount_purchase_limit is not None and plan.active_discount(now)
             }
             uses = await self._plan_discount_usage.count_paid_plan_discounts(actor.id, limited)
+            constructor_catalog = (
+                project_constructor_catalog(
+                    await self._plan_repository.get_constructor_settings(), purchasable
+                )
+                if (
+                    data is not None
+                    and data.include_constructor
+                    and renew_id is None
+                    and code is None
+                )
+                else None
+            )
         renewal = renew_id is not None
         return PlanCatalogDto(
             plans=[
@@ -167,4 +179,5 @@ class ListActivePlansUseCase(UseCase[ListActivePlansDto, PlanCatalogDto, UserDto
                 if (plan.renewable_durations() if renewal else plan.sellable_durations())
             ],
             anchor_currency=rates.anchor,
+            constructor_catalog=constructor_catalog,
         )

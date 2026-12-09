@@ -10,6 +10,7 @@ class PlanChangedEvent(ActorEvent):
     action: Literal[
         "access",
         "base_price",
+        "constructor",
         "create",
         "delete",
         "discount",

@@ -24,6 +24,13 @@ from app.core.utils.time import datetime_now
 from app.modules.gateways.repository import GatewayRepository
 from app.modules.legal import LegalAcceptanceRecorder
 from app.modules.legal.repository import LegalRepository
+from app.modules.plans.constructor import (
+    ConstructorCatalogDto,
+    ConstructorOptionDto,
+    ConstructorSettingsDto,
+    ConstructorVariantDto,
+    project_constructor_catalog,
+)
 from app.modules.plans.dto import (
     CreatePlanDto,
     PlanAccessDto,
@@ -43,6 +50,8 @@ from app.modules.settings.repository import SettingsRepository
 from app.modules.subscriptions import SubscriptionRepository
 from app.modules.transactions.checkout_pricing import CheckoutPricer
 from app.modules.transactions.dto import QuoteCheckoutDto
+from app.modules.transactions.fulfillment import settle_verified_payment
+from app.modules.transactions.gateways.base import ProviderPayment
 from app.modules.transactions.repository import TransactionRepository
 from app.modules.transactions.usecases import CreateCheckoutUseCase, QuoteCheckoutUseCase
 from app.modules.transactions.waitlist_repository import WaitlistRepository
@@ -50,6 +59,7 @@ from app.modules.translations import TranslationRepository
 from app.modules.users import UserRepository
 from app.modules.users.dto import CreateUserDto, UpdateUserDto, UserDto
 from tests.fakes.dispatch import RecordingDispatch
+from tests.fakes.events import RecordingEventPublisher
 from tests.fakes.payment_texts import FixedPaymentTexts
 from tests.fakes.recurring import make_recurring_checkout
 from tests.fakes.remnawave import FakeUserStore, _user_payload
@@ -483,3 +493,81 @@ async def test_quote_drops_the_plan_discount_after_the_limit(
 
     await transaction_repository.mark_status(bought.id, TransactionStatus.REFUNDED)
     assert (await quote_use_case(actor, _quote_dto(plan))).plan_discount_percent == 30
+
+
+async def test_constructor_variant_uses_native_frozen_checkout(
+    quote_use_case: QuoteCheckoutUseCase,
+    checkout_use_case: CreateCheckoutUseCase,
+    _active_yookassa: None,
+    actor: UserDto,
+    plan: PlanDto,
+    plan_repository: PlanRepository,
+    transaction_repository: TransactionRepository,
+    user_repository: UserRepository,
+    uow: UnitOfWork,
+) -> None:
+    config = ConstructorSettingsDto(
+        enabled=True,
+        catalog=ConstructorCatalogDto(
+            version=1,
+            options=[ConstructorOptionDto(id="extra", label="Extra access")],
+            variants=[ConstructorVariantDto(plan_id=plan.id, option_ids=["extra"])],
+        ),
+    )
+    async with uow:
+        await plan_repository.set_constructor_settings(config)
+    public = project_constructor_catalog(await plan_repository.get_constructor_settings(), [plan])
+    assert public is not None
+    variant_id = public.variants[0].plan_id
+    quote = await quote_use_case(
+        actor, QuoteCheckoutDto(plan_id=variant_id, duration_days=30, currency=Currency.RUB)
+    )
+    request = replace(_checkout_dto(actor, plan), expected_price=quote.final_price)
+    result = await checkout_use_case(actor, request)
+    order = await transaction_repository.get_by_id(result.order_id)
+    assert order.final_price == quote.final_price
+    assert order.plan_snapshot.plan_id == variant_id
+    assert order.plan_snapshot.traffic_limit == plan.traffic_limit
+    assert order.plan_snapshot.device_limit == plan.device_limit
+    async with uow:
+        await plan_repository.set_constructor_settings(config.model_copy(update={"enabled": False}))
+        await plan_repository.set_durations(
+            plan.id,
+            [SetPlanDurationDto(days=30, order_index=0, base_price=Decimal("1000.00"))],
+        )
+    changed = await quote_use_case(actor, _quote_dto(plan))
+    assert changed.final_price != quote.final_price
+    frozen = await transaction_repository.get_by_id(result.order_id)
+    assert frozen.final_price == quote.final_price
+    assert frozen.plan_snapshot == order.plan_snapshot
+
+    # Simulate the verified provider response after the shop has changed its price.
+    payment = ProviderPayment(
+        paid=True,
+        amount=quote.final_price,
+        reference=frozen.idempotency_key,
+        currency=Currency.RUB.value,
+        provider_payment_id="constructor-confirmed",
+    )
+    dispatch = RecordingDispatch()
+    events = RecordingEventPublisher()
+    for expected in (True, False):
+        assert (
+            await settle_verified_payment(
+                frozen,
+                payment,
+                transaction_repository=transaction_repository,
+                user_repository=user_repository,
+                event_publisher=events,
+                uow=uow,
+                dispatch=dispatch,
+            )
+            is expected
+        )
+    paid = await transaction_repository.get_by_id(order.id)
+    assert paid.status is TransactionStatus.PAID
+    assert paid.final_price == quote.final_price
+    assert paid.plan_snapshot == order.plan_snapshot
+    assert len(dispatch.messages) == 1
+    assert Decimal(dispatch.messages[0]["price_paid"]) == quote.final_price
+    assert dispatch.messages[0]["plan_snapshot"] == order.plan_snapshot.to_json()
