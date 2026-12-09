@@ -19,6 +19,11 @@ class Plan(BaseSql, TimestampMixin):
             "discount_purchase_limit IS NULL OR discount_purchase_limit >= 1",
             name="discount_purchase_limit_positive",
         ),
+        CheckConstraint(
+            "NOT traffic_reset_by_core OR "
+            "(traffic_limit_strategy = 'MONTH_ROLLING' AND traffic_limit > 0 AND NOT is_trial)",
+            name="core_reset_strategy",
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -36,6 +41,8 @@ class Plan(BaseSql, TimestampMixin):
     type: Mapped[PlanType]
     availability: Mapped[PlanAvailability]
     traffic_limit_strategy: Mapped[TrafficLimitStrategy]
+    # Shop-owned monthly reset. Never send this flag to the panel SDK.
+    traffic_reset_by_core: Mapped[bool] = mapped_column(default=False, server_default="false")
 
     traffic_limit: Mapped[int]
     device_limit: Mapped[int]

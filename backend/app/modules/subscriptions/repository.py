@@ -26,10 +26,13 @@ from app.core.db.models.addon_grant_idempotency import AddOnGrantIdempotency
 from app.core.db.models.plan import Plan
 from app.core.db.models.plan_duration import PlanDuration
 from app.core.db.models.subscription import Subscription
+from app.core.db.models.subscription_purchase_idempotency import SubscriptionPurchaseIdempotency
+from app.core.db.models.traffic_cycle_reset import TrafficCycleReset
+from app.core.db.panel_profile_locks import PanelProfileBusyError
 from app.core.db.partial_update import apply_partial_update
 from app.core.enums import AddOnType, SubscriptionStatus
 from app.core.error_codes import ErrorCode
-from app.core.exceptions import ConflictError, NotFoundError
+from app.core.exceptions import ConflictError, NotFoundError, RetryableTaskError
 from app.core.utils.time import datetime_now
 from app.modules.subscriptions.domain import OWNED_STATUSES, SubscriptionState
 from app.modules.subscriptions.dto import (
@@ -44,6 +47,7 @@ from app.modules.subscriptions.dto import (
 )
 from app.modules.subscriptions.grace import LIVE_STATUSES
 from app.modules.subscriptions.paid import is_paid_subscription
+from app.modules.subscriptions.traffic_cycle_repository import OPEN_STATES
 
 # pg_advisory_xact_lock namespace key, paired with a user_id (keys in
 # modules/plans/repository.py are 8221938/8221939).
@@ -105,6 +109,10 @@ class SubscriptionRepository:
             effective_traffic_limit=row.traffic_limit and row.traffic_limit + traffic_bonus,
             effective_device_limit=row.device_limit and row.device_limit + device_bonus,
             traffic_limit_strategy=row.traffic_limit_strategy,
+            traffic_cycle_anchor_at=row.traffic_cycle_anchor_at,
+            traffic_cycle_period_days=row.traffic_cycle_period_days,
+            traffic_cycle_next_at=row.traffic_cycle_next_at,
+            traffic_cycle_last_reset_at=row.traffic_cycle_last_reset_at,
             tag=row.tag,
             internal_squads=list(row.internal_squads),
             external_squad=row.external_squad,
@@ -120,6 +128,7 @@ class SubscriptionRepository:
             replaced_paid=row.replaced_paid,
             paused_by_channel_leave=row.paused_by_channel_leave,
             grace_until=row.grace_until,
+            grace_traffic_limit_bytes=row.grace_traffic_limit_bytes,
             grace_started_at=row.grace_started_at,
             grace_ended_at=row.grace_ended_at,
             panel_restore_due_at=row.panel_restore_due_at,
@@ -403,6 +412,77 @@ class SubscriptionRepository:
         entitlements_by_subscription = await self._load_entitlements([row.id])
         return self._to_dto(row, entitlements_by_subscription.get(row.id, []))
 
+    async def has_pending_cycle_renewal(
+        self, panel_id: int, *, except_key: Optional[str] = None
+    ) -> bool:
+        # A pinned but unlinked renewal may already have written the panel.
+        # Another order must never use the same local expiry as its base.
+        pin = SubscriptionPurchaseIdempotency
+        pending = (
+            select(pin.key)
+            .join(Subscription, Subscription.id == pin.renew_subscription_id)
+            .where(
+                Subscription.remnawave_user_id == panel_id,
+                pin.subscription_id.is_(None),
+                pin.renew_expire_at.is_not(None),
+            )
+        )
+        if except_key is not None:
+            pending = pending.where(pin.key != except_key)
+        return bool(await self.session.scalar(select(pending.exists())))
+
+    async def assert_no_pending_cycle_renewal(
+        self, subscription: SubscriptionDto, *, except_key: Optional[str] = None
+    ) -> None:
+        if subscription.managed_traffic_cycle and await self.has_pending_cycle_renewal(
+            subscription.remnawave_user_id, except_key=except_key
+        ):
+            raise PanelProfileBusyError("Previous paid renewal requires reconciliation")
+
+    async def has_open_cycle_reset(self, panel_id: int) -> bool:
+        return bool(
+            await self.session.scalar(
+                select(
+                    exists().where(
+                        TrafficCycleReset.remnawave_user_id == panel_id,
+                        TrafficCycleReset.state.in_(OPEN_STATES),
+                    )
+                )
+            )
+        )
+
+    async def restart_traffic_cycle(
+        self, subscription_id: int, anchor: datetime
+    ) -> SubscriptionDto:
+        row = await self._get_or_raise(subscription_id)
+        if row.traffic_cycle_period_days is None:
+            raise ValueError("Cannot restart an unmanaged quota cycle")
+        if await self.has_open_cycle_reset(row.remnawave_user_id):
+            raise RetryableTaskError("Previous quota reset requires reconciliation")
+        row.traffic_cycle_anchor_at = anchor
+        row.traffic_cycle_next_at = anchor
+        row.traffic_cycle_last_reset_at = None
+        row.traffic_cycle_scan_at = None
+        await self.session.flush()
+        await self.session.refresh(row)
+        entitlements = await self._load_entitlements([row.id])
+        return self._to_dto(row, entitlements.get(row.id, []))
+
+    async def carry_traffic_cycle(self, subscription_id: int, source: SubscriptionDto) -> None:
+        row = await self._get_or_raise(subscription_id)
+        if (
+            row.remnawave_user_id != source.remnawave_user_id
+            or row.user_id != source.user_id
+            or not source.managed_traffic_cycle
+        ):
+            raise ValueError("Quota cycle belongs to a different profile")
+        row.traffic_cycle_anchor_at = source.traffic_cycle_anchor_at
+        row.traffic_cycle_period_days = source.traffic_cycle_period_days
+        row.traffic_cycle_next_at = source.traffic_cycle_next_at
+        row.traffic_cycle_last_reset_at = source.traffic_cycle_last_reset_at
+        row.traffic_cycle_scan_at = None
+        await self.session.flush()
+
     async def acquire_purchase_cap_lock(self, user_id: int) -> None:
         """Serializes one user's purchases until the transaction ends. FOR UPDATE
         locks only existing rows, so two purchases could otherwise both read an
@@ -420,6 +500,10 @@ class SubscriptionRepository:
             traffic_limit=data.traffic_limit,
             device_limit=data.device_limit,
             traffic_limit_strategy=data.traffic_limit_strategy,
+            traffic_cycle_anchor_at=data.traffic_cycle_anchor_at,
+            traffic_cycle_period_days=data.traffic_cycle_period_days,
+            traffic_cycle_next_at=data.traffic_cycle_next_at,
+            traffic_cycle_last_reset_at=data.traffic_cycle_last_reset_at,
             tag=data.tag,
             internal_squads=data.internal_squads,
             external_squad=data.external_squad,
@@ -530,6 +614,7 @@ class SubscriptionRepository:
             traffic_limit=plan.traffic_limit,
             device_limit=plan.device_limit,
             traffic_limit_strategy=plan.traffic_limit_strategy,
+            traffic_reset_by_core=plan.traffic_reset_by_core,
             internal_squads=list(plan.internal_squads),
             external_squad=plan.external_squad,
         ).to_json()
@@ -555,6 +640,7 @@ class SubscriptionRepository:
         state = self._to_state(row).mark_deleted()
         row.status = state.status
         row.grace_until = state.grace_until
+        row.grace_traffic_limit_bytes = None
         row.grace_ended_at = state.grace_ended_at
         row.grace_started_at = None
 
@@ -603,10 +689,15 @@ class SubscriptionRepository:
         return self._to_dto(row, entitlements_by_subscription.get(row.id, []))
 
     async def set_grace_until(
-        self, subscription_id: int, value: Optional[datetime]
+        self,
+        subscription_id: int,
+        value: Optional[datetime],
+        *,
+        traffic_limit_bytes: Optional[int] = None,
     ) -> SubscriptionDto:
         row = await self._get_or_raise(subscription_id)
         row.grace_until = value
+        row.grace_traffic_limit_bytes = traffic_limit_bytes if value is not None else None
         # a new grace, or none: either way not entered yet
         row.grace_started_at = None
         await self.session.flush()
@@ -618,6 +709,7 @@ class SubscriptionRepository:
         row = await self._get_or_raise(subscription_id)
         row.grace_ended_at = row.grace_until
         row.grace_until = None
+        row.grace_traffic_limit_bytes = None
         row.grace_started_at = None
         await self.session.flush()
         await self.session.refresh(row)
@@ -629,6 +721,7 @@ class SubscriptionRepository:
         row = await self._get_or_raise(subscription_id)
         row.grace_ended_at = row.expire_at
         row.grace_until = None
+        row.grace_traffic_limit_bytes = None
         row.grace_started_at = None
         await self.session.flush()
 

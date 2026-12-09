@@ -3,7 +3,7 @@ from typing import Any, Optional
 from uuid import UUID
 
 from remnapy.enums import TrafficLimitStrategy
-from sqlalchemy import ForeignKey, Index, SmallInteger, text
+from sqlalchemy import BigInteger, CheckConstraint, ForeignKey, Index, SmallInteger, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -15,6 +15,21 @@ from app.core.enums import SubscriptionStatus
 class Subscription(BaseSql, TimestampMixin):
     __tablename__ = "subscriptions"
     __table_args__ = (
+        CheckConstraint(
+            "(traffic_cycle_anchor_at IS NULL AND traffic_cycle_period_days IS NULL"
+            " AND traffic_cycle_next_at IS NULL AND traffic_cycle_last_reset_at IS NULL"
+            " AND traffic_cycle_scan_at IS NULL)"
+            " OR (traffic_cycle_anchor_at IS NOT NULL AND traffic_cycle_period_days IS NOT NULL"
+            " AND traffic_cycle_period_days IN (1, 7, 30)"
+            " AND traffic_cycle_next_at IS NOT NULL"
+            " AND traffic_cycle_next_at >= traffic_cycle_anchor_at)",
+            name="traffic_cycle_grid",
+        ),
+        Index(
+            "ix_subscriptions_traffic_cycle_due",
+            "traffic_cycle_next_at",
+            postgresql_where=text("traffic_cycle_next_at IS NOT NULL AND status <> 'DELETED'"),
+        ),
         Index(
             "ux_subscriptions_remnawave_user_id_live",
             "remnawave_user_id",
@@ -50,6 +65,11 @@ class Subscription(BaseSql, TimestampMixin):
     traffic_limit: Mapped[int]
     device_limit: Mapped[int]
     traffic_limit_strategy: Mapped[TrafficLimitStrategy]
+    traffic_cycle_anchor_at: Mapped[Optional[datetime]]
+    traffic_cycle_period_days: Mapped[Optional[int]]
+    traffic_cycle_next_at: Mapped[Optional[datetime]]
+    traffic_cycle_last_reset_at: Mapped[Optional[datetime]]
+    traffic_cycle_scan_at: Mapped[Optional[datetime]]
 
     tag: Mapped[Optional[str]]
     internal_squads: Mapped[list[UUID]]
@@ -76,6 +96,7 @@ class Subscription(BaseSql, TimestampMixin):
     expiry_disable_warned_at: Mapped[Optional[datetime]]
     # set while the grace period holds the panel user active past expiry; cleared on renewal
     grace_until: Mapped[Optional[datetime]]
+    grace_traffic_limit_bytes: Mapped[Optional[int]] = mapped_column(BigInteger)
     # the grace entry finished (pushed, traffic reset, customer told); a claim without it
     # is an entry a retry still has to finish
     grace_started_at: Mapped[Optional[datetime]]
