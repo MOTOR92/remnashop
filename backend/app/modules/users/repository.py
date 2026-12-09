@@ -30,6 +30,7 @@ from app.core.db.models.subscription import Subscription
 from app.core.db.models.subscription_device_name import SubscriptionDeviceName
 from app.core.db.models.user import User
 from app.core.db.models.user_registration import UserRegistration
+from app.core.db.panel_profile_locks import lock_owned_profiles
 from app.core.db.partial_update import apply_partial_update
 from app.core.db.user_search import user_search_filter
 from app.core.enums import Locale, PurchaseChannel, Role
@@ -710,6 +711,7 @@ class UserRepository:
         db_user = await self.session.get(User, user_id)
         if db_user is None:
             return None
+        await lock_owned_profiles(self.session, [user_id])
         db_user.is_blocked = is_blocked
         await self.session.flush()
         await self.session.refresh(db_user)

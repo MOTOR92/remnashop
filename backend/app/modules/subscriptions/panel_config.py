@@ -62,7 +62,11 @@ def config_update(
         url=config.url,
         traffic_limit=traffic,
         device_limit=devices,
-        traffic_limit_strategy=config.traffic_limit_strategy,
+        traffic_limit_strategy=(
+            subscription.traffic_limit_strategy
+            if subscription.managed_traffic_cycle
+            else config.traffic_limit_strategy
+        ),
         tag=config.tag,
         internal_squads=config.internal_squads,
         external_squad=config.external_squad,

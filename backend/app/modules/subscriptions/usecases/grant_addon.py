@@ -13,6 +13,7 @@ from app.core.usecase import UseCase
 from app.modules.plans import AddOnRepository
 from app.modules.subscriptions.dto import GrantAddOnDto, SubscriptionDto
 from app.modules.subscriptions.events import SubscriptionAddOnGrantedEvent
+from app.modules.subscriptions.profile_guard import profile_guard
 from app.modules.subscriptions.repository import SubscriptionRepository
 from app.modules.users import UserRepository
 
@@ -40,6 +41,21 @@ class GrantAddOnUseCase(UseCase[GrantAddOnDto, SubscriptionDto]):
 
     async def _execute(self, actor: Actor, data: GrantAddOnDto) -> SubscriptionDto:
         async with self._uow:
+            target = await self._subscription_repository.get_by_id(data.subscription_id)
+            live = await self._subscription_repository.find_by_remnawave_user_id(
+                target.remnawave_user_id
+            )
+        async with profile_guard(
+            self._subscription_repository.session,
+            target.remnawave_user_id,
+            managed=target.managed_traffic_cycle
+            or target.is_trial
+            or (live is not None and live.managed_traffic_cycle),
+        ):
+            return await self._grant(actor, data)
+
+    async def _grant(self, actor: Actor, data: GrantAddOnDto) -> SubscriptionDto:
+        async with self._uow:
             addon = await self._addon_repository.get_by_id(data.addon_id)
             target = await self._lock_live_target(data.subscription_id)
             if target is None:
@@ -49,6 +65,7 @@ class GrantAddOnUseCase(UseCase[GrantAddOnDto, SubscriptionDto]):
                 )
                 return await self._subscription_repository.get_by_id(data.subscription_id)
 
+            await self._subscription_repository.assert_no_pending_cycle_renewal(target)
             # a redelivered task: the grant and its event are in already
             repeat = data.idempotency_key is not None and (
                 await self._subscription_repository.addon_grant_exists(data.idempotency_key)

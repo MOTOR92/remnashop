@@ -4,7 +4,9 @@ from loguru import logger
 from remnapy import RemnawaveSDK
 from remnapy.exceptions import NotFoundError as RemnawaveNotFoundError
 
+from app.core.enums import SubscriptionStatus
 from app.modules.subscriptions.dto import SubscriptionDto
+from app.modules.subscriptions.profile_guard import guard_in_transaction
 from app.modules.subscriptions.repository import SubscriptionRepository
 
 
@@ -18,6 +20,20 @@ class PanelSubscriptionRevoker:
         self._remnawave_sdk = remnawave_sdk
 
     async def revoke(self, subscription: SubscriptionDto) -> None:
+        await guard_in_transaction(
+            self._subscription_repository.session,
+            subscription.remnawave_user_id,
+            managed=subscription.managed_traffic_cycle or subscription.is_trial,
+        )
+        current = await self._subscription_repository.get_by_id_for_update(subscription.id)
+        if current.status is SubscriptionStatus.DELETED:
+            return
+        if current.remnawave_user_id != subscription.remnawave_user_id or (
+            current.user_id != subscription.user_id
+        ):
+            raise ValueError("Subscription ownership changed before revocation")
+        subscription = current
+        await self._subscription_repository.assert_no_pending_cycle_renewal(subscription)
         # Panel first: a failed call propagates before anything local claims
         # access is gone. The row stays as history, marked DELETED so reconcile
         # leaves it alone.
@@ -30,5 +46,17 @@ class PanelSubscriptionRevoker:
         )
 
     async def revoke_all_by_user(self, user_id: int) -> None:
-        for subscription in await self._subscription_repository.get_live_by_user(user_id):
+        subscriptions = sorted(
+            await self._subscription_repository.get_live_by_user(user_id),
+            key=lambda item: item.remnawave_user_id,
+        )
+        for subscription in subscriptions:
+            await guard_in_transaction(
+                self._subscription_repository.session,
+                subscription.remnawave_user_id,
+                managed=subscription.managed_traffic_cycle or subscription.is_trial,
+            )
+        for subscription in subscriptions:
+            await self._subscription_repository.assert_no_pending_cycle_renewal(subscription)
+        for subscription in subscriptions:
             await self.revoke(subscription)

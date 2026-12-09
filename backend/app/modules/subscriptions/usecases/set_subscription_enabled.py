@@ -20,6 +20,7 @@ from app.modules.subscriptions.eligibility import (
 from app.modules.subscriptions.events import SubscriptionEditAction, SubscriptionEditedEvent
 from app.modules.subscriptions.lifecycle import SubscriptionLifecycleService
 from app.modules.subscriptions.panel import drop_connections, restore
+from app.modules.subscriptions.profile_guard import profile_guard
 from app.modules.subscriptions.repository import SubscriptionRepository
 from app.modules.users import UserRepository
 
@@ -46,6 +47,18 @@ class SetSubscriptionEnabledUseCase(UseCase[SetSubscriptionEnabledDto, Subscript
         self._uow = uow
 
     async def _execute(self, actor: Actor, data: SetSubscriptionEnabledDto) -> SubscriptionDto:
+        async with self._uow:
+            subscription = await get_manageable_subscription(
+                self._subscription_repository, self._user_repository, actor, data.subscription_id
+            )
+        async with profile_guard(
+            self._subscription_repository.session,
+            subscription.remnawave_user_id,
+            managed=subscription.managed_traffic_cycle or subscription.is_trial,
+        ):
+            return await self._toggle(actor, data)
+
+    async def _toggle(self, actor: Actor, data: SetSubscriptionEnabledDto) -> SubscriptionDto:
         async with self._uow:
             subscription = await get_manageable_subscription(
                 self._subscription_repository, self._user_repository, actor, data.subscription_id

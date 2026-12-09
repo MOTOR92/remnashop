@@ -13,6 +13,7 @@ from app.core.utils.time import datetime_now
 from app.modules.settings import GraceSettingsDto, SettingsRepository
 from app.modules.subscriptions.dto import SubscriptionDto
 from app.modules.subscriptions.panel import panel_refused, panel_user_gone, restore
+from app.modules.subscriptions.profile_guard import profile_guard
 from app.modules.subscriptions.repository import SubscriptionRepository
 
 _BATCH: Final[int] = 100
@@ -55,6 +56,14 @@ class RestoreDuePanelConfigsUseCase(UseCase[None, None]):
                 logger.exception(f"Failed to restore the panel config of '{listed.id}'")
 
     async def _restore(self, listed: SubscriptionDto, settings: GraceSettingsDto) -> None:
+        async with profile_guard(
+            self._subscription_repository.session,
+            listed.remnawave_user_id,
+            managed=listed.managed_traffic_cycle or listed.is_trial,
+        ):
+            await self._restore_guarded(listed, settings)
+
+    async def _restore_guarded(self, listed: SubscriptionDto, settings: GraceSettingsDto) -> None:
         async with self._uow:
             # a plan change hands the panel user to a new row: that one's config. Its lock
             # comes first, as a plan change's rollback takes them
@@ -82,6 +91,7 @@ class RestoreDuePanelConfigsUseCase(UseCase[None, None]):
         """False when a retry may still land it."""
         if owner is None or owner.status is SubscriptionStatus.DELETED:
             return True
+        await self._subscription_repository.assert_no_pending_cycle_renewal(owner)
         request = restore(owner, grace=settings, left_grace=settings)
         if owner.status is SubscriptionStatus.ACTIVE and owner.grace_until is None:
             # a paid term whose turning on failed, the expiry rule's switch-off ending:

@@ -26,6 +26,7 @@ from app.core.db.models import (
     User,
     UserRegistration,
 )
+from app.core.db.panel_profile_locks import lock_owned_profiles
 from app.core.enums import SubscriptionStatus
 from app.modules.account_merge.dto import (
     MergeConflictKey,
@@ -157,6 +158,7 @@ class AccountMergeRepository:
         drop_credentials_of: Optional[int] = None,
     ) -> None:
         s, t = source_id, target_id
+        await lock_owned_profiles(self.session, [s, t], reject_open_reset=True)
         if drop_credentials_of is not None:
             for user_col in (OAuthIdentity.user_id, PasskeyCredential.user_id):
                 await self.session.execute(

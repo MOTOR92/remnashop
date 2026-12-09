@@ -23,7 +23,12 @@ from app.modules.recurring_payments.policy import SAFE_REPOST_WINDOW, RecurringR
 from app.modules.recurring_payments.poller import RecurringPoller
 from app.modules.recurring_payments.repository import RecurringPaymentRepository
 from app.modules.settings import SettingsRepository
-from app.modules.subscriptions import PlanSnapshot, SubscriptionDto, SubscriptionRepository
+from app.modules.subscriptions import (
+    PlanSnapshot,
+    SubscriptionDto,
+    SubscriptionRepository,
+    assert_cycle_purchase_compatible,
+)
 from app.modules.transactions import (
     CheckoutPricer,
     CreateTransactionDto,
@@ -247,6 +252,17 @@ class RecurringReservation:
             or subscription.plan_snapshot.terms_differ(new_snapshot)
         ):
             await self._lifecycle.close_for_plan_change(subscription.id)
+            return False
+        if (
+            subscription.managed_traffic_cycle
+            and await self._subscriptions.has_pending_cycle_renewal(subscription.remnawave_user_id)
+        ):
+            await self._checks.defer(subscription.id)
+            return False
+        try:
+            assert_cycle_purchase_compatible(subscription, new_snapshot, renewal=True, now=now)
+        except AppError:
+            await self._lifecycle.pause(subscription.id, RecurringReason.PLAN_UNAVAILABLE)
             return False
         # the plan's part is held to what was first paid for, the payment method's markup to
         # the agreed limit

@@ -1,7 +1,7 @@
 import asyncio
 from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager, suppress
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta
 from functools import partial
 from typing import Final, Generic, Optional, TypeVar, Union
@@ -156,8 +156,11 @@ def import_snapshot(user: UserResponseDto, plans: Sequence[PlanDto]) -> PlanSnap
     tagged = [plan for plan in plans if config.tag and plan.tag == config.tag]
     if len(tagged) == 1:
         # renewable as that plan; the limits stay the panel's
-        return PlanSnapshot.from_plan(
-            tagged[0], price_paid=ZERO_AMOUNT, currency=Currency.USD, duration_days=0
+        return replace(
+            PlanSnapshot.from_plan(
+                tagged[0], price_paid=ZERO_AMOUNT, currency=Currency.USD, duration_days=0
+            ),
+            traffic_reset_by_core=False,
         )
     return PlanSnapshot(
         plan_id=_IMPORTED_PLAN_ID,
@@ -251,7 +254,7 @@ def panel_diff(
         "url": subscription.url,
         "traffic_limit": str(subscription.effective_traffic_limit),
         "device_limit": str(subscription.effective_device_limit),
-        "traffic_limit_strategy": str(subscription.traffic_limit_strategy),
+        "traffic_limit_strategy": str(subscription.panel_traffic_limit_strategy),
         "tag": subscription.tag or "",
         "internal_squads": ",".join(sorted(str(s) for s in subscription.internal_squads)),
         "external_squad": str(subscription.external_squad or ""),
@@ -380,6 +383,11 @@ async def recreate_in_panel(
     prefix: str,
 ) -> SubscriptionDto:
     """Gives a row whose panel user is gone a new one built from the row."""
+    if subscription.managed_traffic_cycle:
+        raise ConflictError(
+            "Restore the managed panel profile with its traffic counter before relinking",
+            code=ErrorCode.SUBSCRIPTION_MISSING_IN_PANEL,
+        )
     async with uow:
         owner = await subscription_owner(user_repository, subscription)
     created = await sdk.users.create_user(panel_user_from_row(subscription, owner, prefix))

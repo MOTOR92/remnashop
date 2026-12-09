@@ -1,3 +1,4 @@
+import math
 from contextlib import suppress
 from datetime import datetime
 from typing import Final, Optional
@@ -5,9 +6,11 @@ from typing import Final, Optional
 import httpx
 from loguru import logger
 from remnapy import RemnawaveSDK
+from remnapy.enums import UserStatus
 from remnapy.exceptions import NotFoundError as RemnawaveNotFoundError
 
 from app.core.actor import Actor
+from app.core.constants import INT64_MAX, MB_TO_BYTES
 from app.core.db.uow import UnitOfWork
 from app.core.enums import SubscriptionStatus
 from app.core.exceptions import NotFoundError, RetryableTaskError
@@ -27,12 +30,14 @@ from app.modules.subscriptions.grace import LIVE_STATUSES, grace_entry_allowed, 
 from app.modules.subscriptions.lifecycle import SubscriptionLifecycleService
 from app.modules.subscriptions.panel import (
     drop_connections,
+    matches_paid_cycle,
     panel_refused,
     panel_user_gone,
     restore,
     revert_panel_to_owner,
 )
 from app.modules.subscriptions.panel_sync import from_panel
+from app.modules.subscriptions.profile_guard import profile_guard
 from app.modules.subscriptions.repository import SubscriptionRepository
 from app.modules.subscriptions.usecases.sync_subscription_status import (
     SyncSubscriptionStatusUseCase,
@@ -73,6 +78,16 @@ class EnterGraceUseCase(UseCase[int, bool]):
         self._event_publisher = event_publisher
 
     async def _execute(self, actor: Actor, data: int) -> bool:
+        async with self._uow:
+            subscription = await self._subscription_repository.get_by_id(data)
+        async with profile_guard(
+            self._subscription_repository.session,
+            subscription.remnawave_user_id,
+            managed=subscription.managed_traffic_cycle,
+        ):
+            return await self._enter(data)
+
+    async def _enter(self, data: int) -> bool:
         if await self._extended_in_panel(data):
             return False
         now = datetime_now()
@@ -114,11 +129,12 @@ class EnterGraceUseCase(UseCase[int, bool]):
         self, subscription: SubscriptionDto, grace_until: datetime, settings: GraceSettingsDto
     ) -> None:
         data = subscription.id
-        # grace traffic counts from zero; a failed reset leaves the old counter running
-        try:
-            await self._remnawave_sdk.users.reset_user_traffic(subscription.remnawave_user_id)
-        except Exception:
-            logger.exception(f"Failed to reset traffic of subscription '{data}' entering grace")
+        if not subscription.managed_traffic_cycle:
+            # Native grace counts from zero; managed grace has a pinned absolute cap.
+            try:
+                await self._remnawave_sdk.users.reset_user_traffic(subscription.remnawave_user_id)
+            except Exception:
+                logger.exception(f"Failed to reset traffic of subscription '{data}' entering grace")
         # open connections keep the plan's squads until the client reconnects
         await drop_connections(self._remnawave_sdk, subscription.remnawave_user_id)
         async with self._uow:
@@ -183,6 +199,11 @@ class EnterGraceUseCase(UseCase[int, bool]):
             plan = await self._plan_repository.get_by_id(subscription.plan_snapshot.plan_id)
         if not grace_entry_allowed(subscription, plan, settings, now):
             return None
+        absolute_cap: Optional[int] = None
+        if subscription.managed_traffic_cycle:
+            absolute_cap = await self._managed_grace_cap(subscription, settings)
+            if absolute_cap is None:
+                return None
         if subscription.status in LIVE_STATUSES:
             # the expiry webhook was lost: its sync would have set this
             expired = await self._lifecycle_service.sync_status(
@@ -198,8 +219,36 @@ class EnterGraceUseCase(UseCase[int, bool]):
                 )
             )
         return await self._subscription_repository.set_grace_until(
-            subscription.id, grace_until_for(settings, now)
+            subscription.id, grace_until_for(settings, now), traffic_limit_bytes=absolute_cap
         )
+
+    async def _managed_grace_cap(
+        self, subscription: SubscriptionDto, settings: GraceSettingsDto
+    ) -> Optional[int]:
+        await self._subscription_repository.assert_no_pending_cycle_renewal(subscription)
+        if await self._subscription_repository.has_open_cycle_reset(subscription.remnawave_user_id):
+            raise RetryableTaskError("Previous quota reset requires reconciliation")
+        panel = await self._remnawave_sdk.users.get_user_by_id(subscription.remnawave_user_id)
+        owner = await self._user_repository.find_by_id(subscription.user_id)
+        if (
+            subscription.expire_at > datetime_now()
+            or subscription.paused_by_channel_leave
+            or owner is None
+            or owner.is_blocked
+            or panel.status is UserStatus.DISABLED
+            or not matches_paid_cycle(subscription, panel)
+        ):
+            return None
+        if settings.traffic_limit_mb == 0:
+            return 0
+        used = panel.used_traffic_bytes
+        if not math.isfinite(used) or used < 0 or used >= INT64_MAX:
+            return None
+        budget = settings.traffic_limit_mb * MB_TO_BYTES
+        used_bytes = math.ceil(used)
+        if not 0 < budget <= INT64_MAX - used_bytes:
+            return None
+        return used_bytes + budget
 
     async def _recover_failed_push(
         self,
@@ -223,6 +272,12 @@ class EnterGraceUseCase(UseCase[int, bool]):
             await self._give_up(subscription.id, grace_until)
             logger.warning(f"{failed}: the panel refused it, the subscription gets no grace")
             return False
+        if subscription.managed_traffic_cycle:
+            # Keep the absolute cap across an uncertain write; recomputing it from
+            # later usage could repeatedly grant the grace allowance.
+            if await self._push_landed(subscription, grace_until):
+                return True
+            raise RetryableTaskError(failed) from error
         # a response timeout or a 5xx may still have applied the write; a request
         # that never reached the panel surely didn't
         if isinstance(error, _NEVER_SENT) or not await self._push_landed(subscription, grace_until):
@@ -257,7 +312,14 @@ class EnterGraceUseCase(UseCase[int, bool]):
             raise RetryableTaskError(
                 f"Grace push of subscription '{subscription.id}' failed, the panel is unreadable"
             ) from error
-        return truncate_to_ms(panel_user.expire_at) == truncate_to_ms(grace_until)
+        landed = truncate_to_ms(panel_user.expire_at) == truncate_to_ms(grace_until)
+        if subscription.managed_traffic_cycle:
+            return (
+                landed
+                and panel_user.traffic_limit_bytes == subscription.grace_traffic_limit_bytes
+                and panel_user.traffic_limit_strategy == subscription.panel_traffic_limit_strategy
+            )
+        return landed
 
     async def _still_in_grace(
         self, data: int, grace_until: datetime, settings: GraceSettingsDto

@@ -11,7 +11,7 @@ from app.core.enums import PurchaseType, SubscriptionStatus
 from app.core.error_codes import ErrorCode
 from app.core.exceptions import ConflictError
 from app.core.ports import EventPublisher
-from app.core.utils.time import datetime_now
+from app.core.utils.time import datetime_now, truncate_to_ms
 from app.modules.pricing import PricingRepository
 from app.modules.subscriptions.dto import (
     PurchaseRollbackDto,
@@ -23,7 +23,8 @@ from app.modules.subscriptions.events import SubscriptionEditedEvent
 from app.modules.subscriptions.idempotency_repository import PurchaseIdempotencyRepository
 from app.modules.subscriptions.lifecycle import SubscriptionLifecycleService
 from app.modules.subscriptions.paid_amount import paid_in_currency
-from app.modules.subscriptions.panel import restore, revert_panel_to_owner
+from app.modules.subscriptions.panel import matches_paid_cycle, restore, revert_panel_to_owner
+from app.modules.subscriptions.profile_guard import profile_guard
 from app.modules.subscriptions.repository import SubscriptionRepository
 from app.modules.subscriptions.revoker import PanelSubscriptionRevoker
 from app.modules.users import UserRepository
@@ -128,6 +129,17 @@ class PurchaseRollbackService:
                     available=True, blocked_reason=None, old_term_expired=False
                 )
             blocker = await _rollback_blocker(self._subscription_repository, data)
+            if blocker is None and data.fulfilled_subscription_id is not None:
+                fulfilled = await self._subscription_repository.get_by_id(
+                    data.fulfilled_subscription_id
+                )
+                if (
+                    fulfilled.managed_traffic_cycle
+                    and await self._subscription_repository.has_pending_cycle_renewal(
+                        fulfilled.remnawave_user_id
+                    )
+                ):
+                    blocker = "previous_renewal_requires_reconciliation"
             if data.purchase_type is PurchaseType.CHANGE and data.target_subscription_id:
                 old = await self._subscription_repository.get_by_id(data.target_subscription_id)
                 old_term_expired = old.expire_at <= datetime_now()
@@ -136,6 +148,24 @@ class PurchaseRollbackService:
         )
 
     async def rollback(self, actor: Actor, data: PurchaseRollbackDto) -> None:
+        subscription_id = data.fulfilled_subscription_id or data.target_subscription_id
+        if subscription_id is None:
+            await self._rollback(actor, data)
+            return
+        async with self._uow:
+            subscription = await self._subscription_repository.get_by_id(subscription_id)
+            live = await self._subscription_repository.find_by_remnawave_user_id(
+                subscription.remnawave_user_id
+            )
+        async with profile_guard(
+            self._subscription_repository.session,
+            subscription.remnawave_user_id,
+            managed=subscription.managed_traffic_cycle
+            or (live is not None and live.managed_traffic_cycle),
+        ):
+            await self._rollback(actor, data)
+
+    async def _rollback(self, actor: Actor, data: PurchaseRollbackDto) -> None:
         async with self._uow:
             pending = await self._pending_renewal(data)
         if pending is not None:
@@ -149,6 +179,7 @@ class PurchaseRollbackService:
             fulfilled = await self._subscription_repository.get_by_id(
                 data.fulfilled_subscription_id
             )
+            await self._subscription_repository.assert_no_pending_cycle_renewal(fulfilled)
             if data.purchase_type is PurchaseType.NEW:
                 locked = await self._subscription_repository.get_by_id_for_update(fulfilled.id)
                 if locked.status is SubscriptionStatus.DELETED:
@@ -167,6 +198,14 @@ class PurchaseRollbackService:
     async def _undo_pending_renewal(
         self, data: PurchaseRollbackDto, target: SubscriptionDto, pinned: datetime, added_days: int
     ) -> None:
+        if target.managed_traffic_cycle:
+            await self._undo_managed_pin(target, pinned)
+            logger.warning(
+                "Managed subscription '{}' has an unfinished refunded renewal; "
+                "requires explicit reconciliation before release",
+                target.id,
+            )
+            return
         # the database never took this renewal, so only the panel has to give it back
         panel_user = await self._remnawave_sdk.users.get_user_by_id(target.remnawave_user_id)
         if panel_user.expire_at < pinned:
@@ -182,6 +221,22 @@ class PurchaseRollbackService:
             f"Reverted the panel extension of subscription '{target.id}' "
             "left by an unfinished renewal after a refund"
         )
+
+    async def _undo_managed_pin(self, target: SubscriptionDto, pinned: datetime) -> None:
+        if target.grace_until is not None or target.expire_at <= datetime_now():
+            raise _blocked("terminal_renewal_requires_operator_reconciliation")
+        panel = await self._remnawave_sdk.users.get_user_by_id(target.remnawave_user_id)
+        if matches_paid_cycle(target, panel):
+            return
+        if truncate_to_ms(panel.expire_at) != truncate_to_ms(pinned) or not matches_paid_cycle(
+            target.model_copy(update={"expire_at": panel.expire_at}), panel
+        ):
+            raise _blocked("terminal_renewal_projection_changed")
+        await self._remnawave_sdk.users.update_user(
+            UpdateUserRequestDto(id=target.remnawave_user_id, expire_at=target.expire_at)
+        )
+        # The operator still verifies the actual paid projection, counter,
+        # terminal order and absence of an in-flight call before release.
 
     async def _shorten(
         self, actor: Actor, data: PurchaseRollbackDto, renewed: SubscriptionDto
@@ -229,6 +284,10 @@ class PurchaseRollbackService:
         self, actor: Actor, old: SubscriptionDto, new: SubscriptionDto
     ) -> None:
         now = datetime_now()
+        if new.managed_traffic_cycle:
+            async with self._uow:
+                if await self._subscription_repository.has_open_cycle_reset(new.remnawave_user_id):
+                    raise _blocked("quota_reset_requires_reconciliation")
         # the plan change kept old's panel user, so putting its config back is enough
         await self._remnawave_sdk.users.update_user(restore(old))
         current = new
@@ -238,6 +297,8 @@ class PurchaseRollbackService:
                 _assert_unchanged(current, new)
                 # first: both rows share one panel user, live at most one at a time
                 await self._subscription_repository.mark_deleted(new.id)
+                if old.managed_traffic_cycle and current.managed_traffic_cycle:
+                    await self._subscription_repository.carry_traffic_cycle(old.id, current)
                 await self._lifecycle_service.restore_after_refund(old.id, now)
                 await self._publish(actor, current)
         except Exception:

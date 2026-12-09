@@ -14,6 +14,7 @@ from app.modules.subscriptions.events import SubscriptionExpiryDisabledEvent
 from app.modules.subscriptions.expiry_disable import disable_due
 from app.modules.subscriptions.lifecycle import SubscriptionLifecycleService
 from app.modules.subscriptions.panel import drop_connections, panel_refused, panel_user_gone
+from app.modules.subscriptions.profile_guard import profile_guard
 from app.modules.subscriptions.repository import SubscriptionRepository
 
 
@@ -40,12 +41,23 @@ class DisableExpiredSubscriptionUseCase(UseCase[int, None]):
         self._event_publisher = event_publisher
 
     async def _execute(self, actor: Actor, data: int) -> None:
+        async with self._uow:
+            subscription = await self._subscription_repository.get_by_id(data)
+        async with profile_guard(
+            self._subscription_repository.session,
+            subscription.remnawave_user_id,
+            managed=subscription.managed_traffic_cycle or subscription.is_trial,
+        ):
+            await self._disable(data)
+
+    async def _disable(self, data: int) -> None:
         claimed_at = datetime_now()
         async with self._uow:
             settings = await self._settings_repository.get_grace_settings()
             subscription = await self._subscription_repository.get_by_id_for_update(data)
             if not disable_due(subscription, settings, claimed_at):
                 return
+            await self._subscription_repository.assert_no_pending_cycle_renewal(subscription)
             # both before the panel call: no other run takes it meanwhile, and the
             # switch-off reads as the rule's whenever the row gets to DISABLED (the panel's
             # echo synced first, or this run dying after the call). An admin's switch-off

@@ -14,6 +14,7 @@ from app.modules.subscriptions.eligibility import lock_live_subscription
 from app.modules.subscriptions.events import SubscriptionEditedEvent
 from app.modules.subscriptions.lifecycle import SubscriptionLifecycleService
 from app.modules.subscriptions.panel import drop_connections
+from app.modules.subscriptions.profile_guard import profile_guard
 from app.modules.subscriptions.repository import SubscriptionRepository
 from app.modules.users import UserDto, UserRepository
 
@@ -69,34 +70,47 @@ class ApplyChannelMembershipUseCase(UseCase[ChannelMembershipDto, Optional[UserD
             owned = await self._subscription_repository.get_active_by_user(user.id)
 
         targets = [s for s in owned if _affected(s, data.joined)]
-        users = self._remnawave_sdk.users
+        changed = 0
         for subscription in targets:
-            if data.joined:
-                panel_status = (await users.enable_user(subscription.remnawave_user_id)).status
-            else:
-                panel_status = (await users.disable_user(subscription.remnawave_user_id)).status
-                await drop_connections(self._remnawave_sdk, subscription.remnawave_user_id)
-            async with self._uow:
-                await lock_live_subscription(self._subscription_repository, subscription.id)
-                await self._lifecycle_service.sync_status(
-                    subscription.id, SubscriptionStatus(panel_status)
-                )
-                await self._subscription_repository.set_paused_by_channel_leave(
-                    subscription.id, not data.joined
-                )
-                await self._event_publisher.publish(
-                    SubscriptionEditedEvent(
-                        actor=actor,
-                        target=user,
-                        action="enable" if data.joined else "disable",
-                        subscription_id=subscription.id,
-                    )
-                )
+            async with profile_guard(
+                self._subscription_repository.session, subscription.remnawave_user_id
+            ):
+                if await self._apply(actor, data, user, subscription):
+                    changed += 1
 
-        if not targets:
+        if not changed:
             return None
         verb = "Resumed" if data.joined else "Paused"
-        logger.info(
-            f"{actor.log} {verb} {len(targets)} trial(s) of {user.log} on channel membership"
-        )
+        logger.info(f"{actor.log} {verb} {changed} trial(s) of {user.log} on channel membership")
         return user
+
+    async def _apply(
+        self, actor: Actor, data: ChannelMembershipDto, user: UserDto, listed: SubscriptionDto
+    ) -> bool:
+        async with self._uow:
+            subscription = await self._subscription_repository.get_by_id(listed.id)
+            if subscription.user_id != user.id or not _affected(subscription, data.joined):
+                return False
+        users = self._remnawave_sdk.users
+        if data.joined:
+            panel_status = (await users.enable_user(subscription.remnawave_user_id)).status
+        else:
+            panel_status = (await users.disable_user(subscription.remnawave_user_id)).status
+            await drop_connections(self._remnawave_sdk, subscription.remnawave_user_id)
+        async with self._uow:
+            await lock_live_subscription(self._subscription_repository, subscription.id)
+            await self._lifecycle_service.sync_status(
+                subscription.id, SubscriptionStatus(panel_status)
+            )
+            await self._subscription_repository.set_paused_by_channel_leave(
+                subscription.id, not data.joined
+            )
+            await self._event_publisher.publish(
+                SubscriptionEditedEvent(
+                    actor=actor,
+                    target=user,
+                    action="enable" if data.joined else "disable",
+                    subscription_id=subscription.id,
+                )
+            )
+        return True

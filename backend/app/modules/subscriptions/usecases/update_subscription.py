@@ -26,6 +26,7 @@ from app.modules.subscriptions.eligibility import (
 from app.modules.subscriptions.events import SubscriptionEditedEvent
 from app.modules.subscriptions.lifecycle import SubscriptionLifecycleService
 from app.modules.subscriptions.panel import panel_update, restore
+from app.modules.subscriptions.profile_guard import profile_guard
 from app.modules.subscriptions.repository import SubscriptionRepository
 from app.modules.users import UserRepository
 
@@ -44,6 +45,21 @@ def _check_edit(actor: Actor, data: UpdateSubscriptionDto) -> None:
         raise ValidationError(
             "The expiry date must be in the future",
             code=ErrorCode.SUBSCRIPTION_EXPIRE_AT_IN_PAST,
+        )
+
+
+def _check_quota_edit(old: SubscriptionDto, data: UpdateSubscriptionDto) -> None:
+    if old.managed_traffic_cycle and data.traffic_limit == 0:
+        raise ValidationError(
+            "Cannot turn a managed quota into unlimited traffic",
+            code=ErrorCode.PLAN_NOT_AVAILABLE,
+        )
+    if old.managed_traffic_cycle and (
+        data.traffic_limit_strategy is not None
+        and data.traffic_limit_strategy != old.traffic_limit_strategy
+    ):
+        raise ValidationError(
+            "Cannot edit a managed quota cadence", code=ErrorCode.PLAN_NOT_AVAILABLE
         )
 
 
@@ -79,7 +95,11 @@ def _panel_request(
         id=old.remnawave_user_id,
         traffic_limit_bytes=_effective(traffic_limit, old, AddOnType.TRAFFIC) * GB_TO_BYTES,
         hwid_device_limit=_effective(device_limit, old, AddOnType.DEVICES),
-        traffic_limit_strategy=data.traffic_limit_strategy,
+        traffic_limit_strategy=(
+            old.panel_traffic_limit_strategy
+            if old.managed_traffic_cycle
+            else data.traffic_limit_strategy
+        ),
         expire_at=data.expire_at,
         **tag_change,
         **squads_change,
@@ -119,6 +139,20 @@ class UpdateSubscriptionUseCase(UseCase[UpdateSubscriptionDto, SubscriptionDto])
             old = await get_manageable_subscription(
                 self._subscription_repository, self._user_repository, actor, data.subscription_id
             )
+        async with profile_guard(
+            self._subscription_repository.session,
+            old.remnawave_user_id,
+            managed=old.managed_traffic_cycle or old.is_trial,
+        ):
+            return await self._update(actor, data)
+
+    async def _update(self, actor: Actor, data: UpdateSubscriptionDto) -> SubscriptionDto:
+        async with self._uow:
+            old = await get_manageable_subscription(
+                self._subscription_repository, self._user_repository, actor, data.subscription_id
+            )
+            _check_quota_edit(old, data)
+            await self._subscription_repository.assert_no_pending_cycle_renewal(old)
             grace: Optional[GraceSettingsDto] = None
             if old.grace_until is not None:
                 grace = await self._settings_repository.get_grace_settings()

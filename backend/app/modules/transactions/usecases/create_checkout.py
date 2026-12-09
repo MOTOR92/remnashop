@@ -43,6 +43,7 @@ from app.modules.subscriptions import (
     PurchaseSubscriptionDispatch,
     SubscriptionDto,
     SubscriptionRepository,
+    assert_cycle_purchase_compatible,
     get_owned_target,
 )
 from app.modules.transactions.checkout_pricing import CheckoutPricer, link_code_matches
@@ -220,7 +221,7 @@ class CreateCheckoutUseCase(UseCase[CreateCheckoutDto, CheckoutResultDto, UserDt
             raise ValidationError(
                 "A free duration can't be renewed", code=ErrorCode.FREE_DURATION_NOT_RENEWABLE
             )
-        previous_plan = await self._validate_provisioning_preconditions(actor.id, data)
+        previous_plan = await self._validate_provisioning_preconditions(actor.id, data, plan)
         user = await self._pricer.drop_dead_promocode_discounts(user)
         quote = await self._quote(actor.id, plan, data, user, data.currency)
         if data.expected_price is not None and quote.final_price != data.expected_price:
@@ -550,7 +551,7 @@ class CreateCheckoutUseCase(UseCase[CreateCheckoutDto, CheckoutResultDto, UserDt
         return gateway_type
 
     async def _validate_provisioning_preconditions(
-        self, user_id: int, data: CreateCheckoutDto
+        self, user_id: int, data: CreateCheckoutDto, plan: PlanDto
     ) -> Optional[PlanSnapshot]:
         """The target's plan for a CHANGE, to keep on the order; None otherwise."""
         # PurchaseSubscriptionUseCase re-checks the target subscription under
@@ -567,6 +568,11 @@ class CreateCheckoutUseCase(UseCase[CreateCheckoutDto, CheckoutResultDto, UserDt
                 return None
 
         target = await self._validate_target_subscription(user_id, data)
+        async with self._uow:
+            await self._subscription_repository.assert_no_pending_cycle_renewal(target)
+        assert_cycle_purchase_compatible(
+            target, plan, renewal=data.purchase_type is PurchaseType.RENEW, now=datetime_now()
+        )
         return target.plan_snapshot if data.purchase_type is PurchaseType.CHANGE else None
 
     async def _validate_target_subscription(

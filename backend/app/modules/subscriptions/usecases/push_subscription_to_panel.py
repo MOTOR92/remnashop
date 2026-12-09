@@ -23,6 +23,7 @@ from app.modules.subscriptions.eligibility import get_manageable_subscription, s
 from app.modules.subscriptions.events import SubscriptionEditedEvent
 from app.modules.subscriptions.panel_squads import replace_squads
 from app.modules.subscriptions.panel_sync import push_to_panel, recreate_in_panel
+from app.modules.subscriptions.profile_guard import profile_guard
 from app.modules.subscriptions.repository import SubscriptionRepository
 from app.modules.users import UserDto, UserRepository
 
@@ -59,6 +60,19 @@ class PushSubscriptionToPanelUseCase(UseCase[PushSubscriptionToPanelDto, Subscri
             subscription = await get_manageable_subscription(
                 self._subscription_repository, self._user_repository, actor, data.subscription_id
             )
+        async with profile_guard(
+            self._subscription_repository.session,
+            subscription.remnawave_user_id,
+            managed=subscription.managed_traffic_cycle or subscription.is_trial,
+        ):
+            return await self._push(actor, data)
+
+    async def _push(self, actor: Actor, data: PushSubscriptionToPanelDto) -> SubscriptionDto:
+        async with self._uow:
+            subscription = await get_manageable_subscription(
+                self._subscription_repository, self._user_repository, actor, data.subscription_id
+            )
+            await self._subscription_repository.assert_no_pending_cycle_renewal(subscription)
             owner = await subscription_owner(self._user_repository, subscription)
             subscription = await self._replace_squads(
                 actor, owner, subscription, data.squad_replacements

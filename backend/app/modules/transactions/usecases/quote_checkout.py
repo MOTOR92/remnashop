@@ -9,6 +9,7 @@ from app.core.utils.time import datetime_now
 from app.modules.subscriptions import (
     ChangeCreditCalculator,
     SubscriptionRepository,
+    assert_cycle_purchase_compatible,
     get_owned_target,
 )
 from app.modules.transactions.checkout_pricing import CheckoutPricer
@@ -46,6 +47,19 @@ class QuoteCheckoutUseCase(UseCase[QuoteCheckoutDto, PriceQuote, UserDto]):
                 if data.change_subscription_id is not None
                 else None
             )
+            cycle_target = target
+            if data.renew_subscription_id is not None:
+                cycle_target = await get_owned_target(
+                    self._subscription_repository, data.renew_subscription_id, actor.id
+                )
+            if cycle_target is not None:
+                await self._subscription_repository.assert_no_pending_cycle_renewal(cycle_target)
+                assert_cycle_purchase_compatible(
+                    cycle_target,
+                    plan,
+                    renewal=data.renew_subscription_id is not None,
+                    now=datetime_now(),
+                )
         # the order would be refused the same way
         if target is not None and target.plan_snapshot.plan_id == plan.id:
             raise ValidationError(

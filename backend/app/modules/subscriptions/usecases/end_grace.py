@@ -17,6 +17,7 @@ from app.modules.settings import SettingsRepository
 from app.modules.subscriptions.eligibility import subscription_owner
 from app.modules.subscriptions.events import SubscriptionExpiredEvent
 from app.modules.subscriptions.panel import restore, revert_panel_to_owner
+from app.modules.subscriptions.profile_guard import profile_guard
 from app.modules.subscriptions.repository import SubscriptionRepository
 from app.modules.users import UserRepository
 
@@ -47,6 +48,17 @@ class EndGraceUseCase(UseCase[int, None]):
     async def _execute(self, actor: Actor, data: int) -> None:
         async with self._uow:
             subscription = await self._subscription_repository.get_by_id(data)
+        async with profile_guard(
+            self._subscription_repository.session,
+            subscription.remnawave_user_id,
+            managed=subscription.managed_traffic_cycle,
+        ):
+            await self._end(data)
+
+    async def _end(self, data: int) -> None:
+        async with self._uow:
+            subscription = await self._subscription_repository.get_by_id(data)
+            await self._subscription_repository.assert_no_pending_cycle_renewal(subscription)
             settings = await self._settings_repository.get_grace_settings()
         if not _ended(subscription.grace_until) or (
             subscription.status is SubscriptionStatus.DELETED

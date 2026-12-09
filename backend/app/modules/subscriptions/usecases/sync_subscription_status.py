@@ -3,10 +3,14 @@ from typing import Optional
 
 from loguru import logger
 from remnapy import RemnawaveSDK
+from remnapy.enums import UserStatus
+from remnapy.models import UserResponseDto
 
 from app.core.actor import Actor
+from app.core.constants import GB_TO_BYTES
 from app.core.db.uow import UnitOfWork
 from app.core.enums import SubscriptionStatus
+from app.core.exceptions import RetryableTaskError
 from app.core.ports import EventPublisher
 from app.core.usecase import UseCase
 from app.core.utils.time import datetime_now, truncate_to_ms
@@ -23,8 +27,10 @@ from app.modules.subscriptions.events import (
 )
 from app.modules.subscriptions.grace import grace_end_echo
 from app.modules.subscriptions.lifecycle import SubscriptionLifecycleService
-from app.modules.subscriptions.panel import restore
+from app.modules.subscriptions.panel import panel_user_gone, restore
 from app.modules.subscriptions.panel_config import changed_config_fields, config_update
+from app.modules.subscriptions.panel_sync import from_panel
+from app.modules.subscriptions.profile_guard import profile_guard
 from app.modules.subscriptions.repository import SubscriptionRepository
 
 
@@ -56,37 +62,112 @@ class SyncSubscriptionStatusUseCase(UseCase[SyncSubscriptionStatusDto, Optional[
             )
             if subscription is None:
                 return None
-
-            # the row is the live one when there is one: the writes below skip
-            # DELETED rows, so a loaded DELETED row means there is nothing to write
-            live = subscription.status is not SubscriptionStatus.DELETED
-            if live:
-                await self._sync_panel_dates(subscription, data)
-
+            managed = subscription.managed_traffic_cycle
             left_grace: Optional[GraceSettingsDto] = None
-            if live and subscription.grace_until is not None:
-                if not _leaves_grace(subscription, data):
-                    # the panel holds the grace config, not the row's terms
-                    subscription = await self._sync_grace_status(subscription, data)
-                    return await self._sync_url(subscription, data)
-                left_grace = await self._settings_repository.get_grace_settings()
-                subscription = await self._subscription_repository.set_grace_until(
-                    subscription.id, None
-                )
-            elif _awaits_restore(subscription, data):
-                return await self._sync_awaiting_restore(subscription, data)
-
-            subscription = await self._sync_status(subscription, data)
-            if subscription.status is SubscriptionStatus.DELETED:
-                return subscription
-            if left_grace is not None:
-                # only the expiry and status are the panel's: its config is still grace's
-                subscription = await self._sync_url(subscription, data)
-            elif data.config is not None:
-                subscription = await self._sync_config(subscription, data.config, data.source)
-
+            if not managed:
+                subscription, left_grace = await self._sync_native(subscription, data)
+        if managed:
+            # Release the row lock before acquiring the profile lock: the quota
+            # worker takes these locks in the opposite order.
+            async with profile_guard(self._subscription_repository.session, data.remnawave_user_id):
+                return await self._sync_managed(data)
         if left_grace is not None:
             await self._push_out_of_grace(subscription, left_grace)
+        return subscription
+
+    async def _sync_native(
+        self, subscription: SubscriptionDto, data: SyncSubscriptionStatusDto
+    ) -> tuple[SubscriptionDto, Optional[GraceSettingsDto]]:
+        # the row is the live one when there is one: the writes below skip
+        # DELETED rows, so a loaded DELETED row means there is nothing to write
+        live = subscription.status is not SubscriptionStatus.DELETED
+        if live:
+            await self._sync_panel_dates(subscription, data)
+
+        left_grace: Optional[GraceSettingsDto] = None
+        if live and subscription.grace_until is not None:
+            if not _leaves_grace(subscription, data):
+                # the panel holds the grace config, not the row's terms
+                subscription = await self._sync_grace_status(subscription, data)
+                return await self._sync_url(subscription, data), None
+            left_grace = await self._settings_repository.get_grace_settings()
+            subscription = await self._subscription_repository.set_grace_until(
+                subscription.id, None
+            )
+        elif _awaits_restore(subscription, data):
+            return await self._sync_awaiting_restore(subscription, data), None
+
+        subscription = await self._sync_status(subscription, data)
+        if subscription.status is SubscriptionStatus.DELETED:
+            return subscription, None
+        if left_grace is not None:
+            # only the expiry and status are the panel's: its config is still grace's
+            subscription = await self._sync_url(subscription, data)
+        elif data.config is not None:
+            subscription = await self._sync_config(subscription, data.config, data.source)
+        return subscription, left_grace
+
+    async def _sync_managed(self, data: SyncSubscriptionStatusDto) -> Optional[SubscriptionDto]:
+        try:
+            panel = await self._remnawave_sdk.users.get_user_by_id(data.remnawave_user_id)
+        except Exception as error:
+            if not panel_user_gone(error):
+                raise
+            panel = None
+        async with self._uow:
+            subscription = await self._subscription_repository.find_by_remnawave_user_id_for_update(
+                data.remnawave_user_id
+            )
+            if subscription is None or subscription.status is SubscriptionStatus.DELETED:
+                return subscription
+            if not subscription.managed_traffic_cycle:
+                raise RetryableTaskError("Quota ownership changed while syncing the profile")
+            if panel is None:
+                if data.status is SubscriptionStatus.DELETED:
+                    return await self._sync_status(
+                        subscription, replace(data, expire_at=None, config=None)
+                    )
+                return subscription
+            return await self._apply_managed_panel(subscription, panel, data)
+
+    async def _apply_managed_panel(
+        self,
+        subscription: SubscriptionDto,
+        panel: UserResponseDto,
+        data: SyncSubscriptionStatusDto,
+    ) -> SubscriptionDto:
+        fresh = from_panel(panel, data.remnawave_user_id, data.source)
+        await self._sync_panel_dates(
+            subscription, replace(fresh, first_connected_at=data.first_connected_at)
+        )
+        fresh = replace(fresh, expire_at=None)
+        if subscription.grace_until is not None:
+            current = await self._sync_grace_status(subscription, fresh)
+            return await self._sync_url(current, fresh)
+        if panel.status is UserStatus.DISABLED:
+            return await self._sync_status(subscription, fresh)
+        if (
+            subscription.panel_restore_due_at is not None
+            or await self._subscription_repository.has_open_cycle_reset(
+                subscription.remnawave_user_id
+            )
+        ):
+            return subscription
+        if not _matches_managed_quota(subscription, panel):
+            logger.warning(
+                "Panel quota or expiry differs from managed subscription '{}'",
+                subscription.id,
+            )
+            return subscription
+        if subscription.status is SubscriptionStatus.DISABLED:
+            return subscription
+        now = datetime_now()
+        status = SubscriptionStatus.EXPIRED if subscription.expire_at <= now else fresh.status
+        if status is SubscriptionStatus.EXPIRED and subscription.expire_at > now:
+            return subscription
+        subscription = await self._sync_status(subscription, replace(fresh, status=status))
+        if fresh.config is not None:
+            subscription = await self._sync_config(subscription, fresh.config, data.source)
         return subscription
 
     async def _sync_awaiting_restore(
@@ -228,6 +309,20 @@ class SyncSubscriptionStatusUseCase(UseCase[SyncSubscriptionStatusDto, Optional[
             )
         )
         return subscription
+
+
+def _matches_managed_quota(subscription: SubscriptionDto, panel: UserResponseDto) -> bool:
+    return (
+        (
+            truncate_to_ms(panel.expire_at) == truncate_to_ms(subscription.expire_at)
+            or (
+                subscription.expire_at <= datetime_now()
+                and grace_end_echo(subscription, panel.expire_at)
+            )
+        )
+        and panel.traffic_limit_bytes == subscription.effective_traffic_limit * GB_TO_BYTES
+        and panel.traffic_limit_strategy == subscription.panel_traffic_limit_strategy
+    )
 
 
 def _leaves_grace(subscription: SubscriptionDto, data: SyncSubscriptionStatusDto) -> bool:

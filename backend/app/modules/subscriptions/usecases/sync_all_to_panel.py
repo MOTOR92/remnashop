@@ -35,6 +35,7 @@ from app.modules.subscriptions.panel_sync import (
     recreate_in_panel,
     scan_panel,
 )
+from app.modules.subscriptions.profile_guard import guard_in_transaction, profile_guard
 from app.modules.subscriptions.repository import SubscriptionRepository
 from app.modules.users import UserDto, UserRepository
 
@@ -91,29 +92,15 @@ class SyncAllToPanelUseCase(UseCase[SyncToPanelOptionsDto, PanelSyncResultDto]):
             )
             for position, subscription in enumerate(subscriptions):
                 lags = listing.tracked.get(subscription.remnawave_user_id)
-                owner = owners[subscription.user_id]
                 if lags is False:
                     continue
                 try:
-                    # the row as it is now, not as listed before the stream
-                    async with self._uow:
-                        current = await self._subscription_repository.get_by_id(subscription.id)
-                    if current.status is SubscriptionStatus.DELETED:
-                        continue  # deleted while the sync ran
-                    if lags is None:
-                        if not options.recreate_missing:
-                            continue
-                        await recreate_in_panel(
-                            self._remnawave_sdk,
-                            self._subscription_repository,
-                            self._user_repository,
-                            self._uow,
-                            current,
-                            self._prefix,
-                        )
+                    outcome = await self._push_one(subscription, lags, options, grace)
+                    if outcome == "recreated":
                         recreated += 1
                         continue
-                    await push_to_panel(self._remnawave_sdk, current, owner, grace)
+                    if outcome != "updated":
+                        continue
                 except ValidationError:
                     continue  # deleted while the sync ran
                 except RemnawavePanelUnavailableError:
@@ -161,6 +148,41 @@ class SyncAllToPanelUseCase(UseCase[SyncToPanelOptionsDto, PanelSyncResultDto]):
         logger.info(f"{actor.log} Synced subscriptions to the panel: {result}")
         return result
 
+    async def _push_one(
+        self,
+        listed: SubscriptionDto,
+        lags: Optional[bool],
+        options: SyncToPanelOptionsDto,
+        grace: GraceSettingsDto,
+    ) -> str:
+        async with profile_guard(
+            self._subscription_repository.session,
+            listed.remnawave_user_id,
+            managed=listed.managed_traffic_cycle or listed.is_trial,
+        ):
+            async with self._uow:
+                current = await self._subscription_repository.get_by_id(listed.id)
+                if current.status is SubscriptionStatus.DELETED:
+                    return "skipped"
+                await self._subscription_repository.assert_no_pending_cycle_renewal(current)
+                owner = await self._user_repository.find_by_id(current.user_id)
+                if owner is None:
+                    return "skipped"
+            if lags is None:
+                if not options.recreate_missing:
+                    return "skipped"
+                await recreate_in_panel(
+                    self._remnawave_sdk,
+                    self._subscription_repository,
+                    self._user_repository,
+                    self._uow,
+                    current,
+                    self._prefix,
+                )
+                return "recreated"
+            await push_to_panel(self._remnawave_sdk, current, owner, grace)
+            return "updated"
+
     async def _replace_squads(self, replacements: Mapping[UUID, Optional[UUID]]) -> None:
         # the replaced rows then lag behind the panel, so the loop pushes them
         if not replacements:
@@ -170,6 +192,17 @@ class SyncAllToPanelUseCase(UseCase[SyncToPanelOptionsDto, PanelSyncResultDto]):
                 subscription.internal_squads, subscription.external_squad, replacements
             )
             if (internal, external) != (subscription.internal_squads, subscription.external_squad):
+                await guard_in_transaction(
+                    self._subscription_repository.session,
+                    subscription.remnawave_user_id,
+                    managed=subscription.managed_traffic_cycle or subscription.is_trial,
+                )
+                current = await self._subscription_repository.get_by_id_for_update(subscription.id)
+                if current.status is SubscriptionStatus.DELETED:
+                    continue
+                internal, external = replace_squads(
+                    current.internal_squads, current.external_squad, replacements
+                )
                 await self._subscription_repository.update_squads(
                     UpdateSubscriptionSquadsDto(
                         subscription_id=subscription.id,
