@@ -271,6 +271,20 @@ class TransactionRepository:
         )
         return bool(await self.session.scalar(stmt))
 
+    async def count_paid_orders(self, user_id: int) -> int:
+        # money actually taken: refunded, free and test orders are no purchase
+        stmt = (
+            select(func.count())
+            .select_from(Transaction)
+            .where(
+                Transaction.user_id == user_id,
+                Transaction.status == TransactionStatus.PAID,
+                Transaction.final_price > 0,
+                _NOT_TEST,
+            )
+        )
+        return int(await self.session.scalar(stmt))
+
     async def has_newer_order(
         self, user_id: int, channel: PurchaseChannel, after_order_id: int
     ) -> bool:

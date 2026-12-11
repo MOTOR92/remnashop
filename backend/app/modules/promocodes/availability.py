@@ -10,6 +10,7 @@ from app.modules.promocodes.dto import PromocodeActivationDto, PromocodeDto
 from app.modules.promocodes.repository import PromocodeRepository
 from app.modules.promocodes.rules import assert_usable, is_promocode_live
 from app.modules.subscriptions import PurchaseEligibility, ReferrerLookup, SubscriptionRepository
+from app.modules.transactions import TransactionRepository
 from app.modules.users import UserDto
 
 
@@ -87,11 +88,38 @@ async def assert_subscription_reward_grantable(
     return plan
 
 
+async def _assert_purchase_history(
+    promo: PromocodeDto, actor: Actor, subscription_repository: SubscriptionRepository
+) -> None:
+    # "New" = never purchased a non-trial subscription, not "has none
+    # active right now".
+    has_sub = await subscription_repository.has_any_subscription(
+        actor.id,
+        include_trial=False,
+        created_before=(
+            promo.created_at
+            if promo.availability is PromocodeAvailability.EXISTING and promo.prior_customers_only
+            else None
+        ),
+    )
+    if promo.availability is PromocodeAvailability.NEW and has_sub:
+        raise ValidationError(
+            f"Promocode '{promo.code}' is for new users only",
+            code=ErrorCode.PROMOCODE_NEW_USERS_ONLY,
+        )
+    if promo.availability is PromocodeAvailability.EXISTING and not has_sub:
+        raise ValidationError(
+            f"Promocode '{promo.code}' is for existing users only",
+            code=ErrorCode.PROMOCODE_EXISTING_USERS_ONLY,
+        )
+
+
 async def assert_available_to(
     promo: PromocodeDto,
     actor: Actor,
     subscription_repository: SubscriptionRepository,
     referrer_lookup: ReferrerLookup,
+    transaction_repository: TransactionRepository,
 ) -> None:
     """Shared by ValidatePromocodeUseCase (the pre-activation preview) and
     ActivatePromocodeUseCase (the real thing). The two must agree, or the
@@ -99,28 +127,7 @@ async def assert_available_to(
     if promo.availability is PromocodeAvailability.ALL:
         return
     if promo.availability in (PromocodeAvailability.NEW, PromocodeAvailability.EXISTING):
-        # "New" = never purchased a non-trial subscription, not "has none
-        # active right now".
-        has_sub = await subscription_repository.has_any_subscription(
-            actor.id,
-            include_trial=False,
-            created_before=(
-                promo.created_at
-                if promo.availability is PromocodeAvailability.EXISTING
-                and promo.prior_customers_only
-                else None
-            ),
-        )
-        if promo.availability is PromocodeAvailability.NEW and has_sub:
-            raise ValidationError(
-                f"Promocode '{promo.code}' is for new users only",
-                code=ErrorCode.PROMOCODE_NEW_USERS_ONLY,
-            )
-        if promo.availability is PromocodeAvailability.EXISTING and not has_sub:
-            raise ValidationError(
-                f"Promocode '{promo.code}' is for existing users only",
-                code=ErrorCode.PROMOCODE_EXISTING_USERS_ONLY,
-            )
+        await _assert_purchase_history(promo, actor, subscription_repository)
         return
     if promo.availability is PromocodeAvailability.ALLOWED:
         if actor.id not in promo.allowed_user_ids:
@@ -134,6 +141,13 @@ async def assert_available_to(
             raise ValidationError(
                 f"Promocode '{promo.code}' is for invited users only",
                 code=ErrorCode.PROMOCODE_NOT_AVAILABLE,
+            )
+        return
+    if promo.availability is PromocodeAvailability.ONE_PURCHASE:
+        if await transaction_repository.count_paid_orders(actor.id) != 1:
+            raise ValidationError(
+                f"Promocode '{promo.code}' is for customers with exactly one purchase",
+                code=ErrorCode.PROMOCODE_ONE_PURCHASE_ONLY,
             )
         return
     raise ValidationError(

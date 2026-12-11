@@ -53,7 +53,14 @@ export const REWARD_TYPES = allValues<PromocodeRewardType>()([
   "PERSONAL_DISCOUNT",
   "PURCHASE_DISCOUNT",
 ]);
-export const AVAILABILITIES = allValues<PromocodeAvailability>()(["ALL", "NEW", "EXISTING", "INVITED", "ALLOWED"]);
+export const AVAILABILITIES = allValues<PromocodeAvailability>()([
+  "ALL",
+  "NEW",
+  "EXISTING",
+  "ONE_PURCHASE",
+  "INVITED",
+  "ALLOWED",
+]);
 
 export const REWARD_TYPE_ICON: Record<PromocodeRewardType, ComponentType<{ className?: string }>> = {
   DURATION: CalendarPlus,

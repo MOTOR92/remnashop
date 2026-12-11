@@ -22,6 +22,7 @@ from app.modules.referrals import ReferralRepository
 from app.modules.subscriptions import PanelTrafficUsage
 from app.modules.subscriptions.dto import CreateSubscriptionDto, SubscriptionDto
 from app.modules.subscriptions.repository import SubscriptionRepository
+from app.modules.transactions.repository import TransactionRepository
 from app.modules.users.dto import CreateUserDto
 from app.modules.users.repository import UserRepository
 from tests.fakes.remnawave import FakeUserStore, _user_payload
@@ -178,6 +179,7 @@ async def test_targets_list_what_days_leave_active(
         subscription_repository,
         PlanRepository(promocode_repository.session),
         ReferralRepository(promocode_repository.session),
+        TransactionRepository(promocode_repository.session),
         PromocodeTargets(
             PlanRepository(promocode_repository.session),
             AddOnRepository(promocode_repository.session),

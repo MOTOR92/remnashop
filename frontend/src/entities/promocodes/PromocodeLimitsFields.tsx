@@ -51,7 +51,11 @@ export function PromocodeLimitsFields({ idPrefix, value, onChange, plans }: Prom
 
   return (
     <div className={GLASS_DIALOG_CARD_CLASS}>
-      <Field label={t("promocodes.limits.availabilityLabel")} htmlFor={`${idPrefix}-availability`}>
+      <Field
+        label={t("promocodes.limits.availabilityLabel")}
+        htmlFor={`${idPrefix}-availability`}
+        hint={value.availability === "ONE_PURCHASE" ? t("promocodes.limits.onePurchaseHint") : undefined}
+      >
         <SelectDropdown
           variant="well"
           size="compact"

@@ -38,6 +38,7 @@ from app.modules.subscriptions import (
     SubscriptionRepository,
     get_owned_target,
 )
+from app.modules.transactions import TransactionRepository
 from app.modules.users import UpdateUserDto, UserDto, UserRepository
 
 
@@ -58,6 +59,7 @@ class ActivatePromocodeUseCase(UseCase[ActivatePromocodeDto, PromocodeDto, UserD
         plan_repository: PlanRepository,
         eligibility: PurchaseEligibility,
         referrer_lookup: ReferrerLookup,
+        transaction_repository: TransactionRepository,
         user_repository: UserRepository,
         purchase_subscription_use_case: PurchaseSubscriptionUseCase,
         uow: UnitOfWork,
@@ -70,6 +72,7 @@ class ActivatePromocodeUseCase(UseCase[ActivatePromocodeDto, PromocodeDto, UserD
         self._plan_repository = plan_repository
         self._eligibility = eligibility
         self._referrer_lookup = referrer_lookup
+        self._transaction_repository = transaction_repository
         self._user_repository = user_repository
         self._purchase_subscription_use_case = purchase_subscription_use_case
         self._uow = uow
@@ -82,7 +85,11 @@ class ActivatePromocodeUseCase(UseCase[ActivatePromocodeDto, PromocodeDto, UserD
             promo = await get_usable_promocode(self._promocode_repository, data.code)
 
         await assert_available_to(
-            promo, actor, self._subscription_repository, self._referrer_lookup
+            promo,
+            actor,
+            self._subscription_repository,
+            self._referrer_lookup,
+            self._transaction_repository,
         )
         assert_discount_improves(promo, actor)
 

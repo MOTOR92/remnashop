@@ -129,6 +129,7 @@ class PromocodeAvailability(UpperStrEnum):
     EXISTING = auto()
     INVITED = auto()
     ALLOWED = auto()
+    ONE_PURCHASE = auto()
 
 
 class CreditSegmentKind(UpperStrEnum):
