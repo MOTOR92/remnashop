@@ -76,7 +76,9 @@ async def _pay(
                 channel=PurchaseChannel.CABINET,
                 user_id=user_id,
                 plan_id=plan_id,
-                plan_snapshot=make_plan_snapshot(plan_id=plan_id, name="Basic"),
+                plan_snapshot=make_plan_snapshot(
+                    plan_id=plan_id, name="Basic", price_paid=Decimal(final)
+                ),
                 duration_days=30,
                 currency=Currency.RUB,
                 purchase_type=PurchaseType.NEW,

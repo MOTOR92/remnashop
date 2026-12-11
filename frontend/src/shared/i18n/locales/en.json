@@ -205,6 +205,22 @@
         "why": "Customers cannot pay by this method, and the shop loses revenue.",
         "fix": "Check the gateway settings and its merchant dashboard: keys, shop status, limits. If the failure is on the gateway’s side, disable it temporarily."
       },
+      "signupSurge": {
+        "title": "Sign-up surge",
+        "sub_one": "{{formatted}} new customer in the last hour",
+        "sub_other": "{{formatted}} new customers in the last hour",
+        "what": "In the last hour the bot and the cabinet got 5 times more sign-ups than a usual hour of the past week, and at least 30.",
+        "why": "This is often scripted mass sign-up: farming trials or flooding other people’s mailboxes with sign-in codes.",
+        "fix": "If this isn’t your own campaign, turn on the captcha in the cabinet sign-in settings. In “On surge” mode it has already turned on and goes off an hour after the surge ends."
+      },
+      "trialSurge": {
+        "title": "Trial surge",
+        "sub_one": "{{formatted}} trial in the last hour",
+        "sub_other": "{{formatted}} trials in the last hour",
+        "what": "In the last hour the bot and the cabinet gave out 5 times more trials than a usual hour of the past week, and at least 20.",
+        "why": "Mass trial farming loads the servers and eats traffic without bringing purchases.",
+        "fix": "If this isn’t your own campaign, turn on the captcha in the cabinet sign-in settings. In “On surge” mode it has already turned on. Check the new customers in the users list."
+      },
       "smtpFailed": {
         "title": "Email sending failure",
         "sub": "{{profile}} · last error {{since}}",
@@ -330,7 +346,8 @@
         "apiTokens": "Go to API tokens",
         "plans": "Go to plans",
         "pricing": "Go to pricing",
-        "subscriptions": "Go to subscriptions"
+        "subscriptions": "Go to subscriptions",
+        "cabinetAuth": "Cabinet sign-in settings"
       }
     },
     "revenue": {
@@ -1513,8 +1530,8 @@
     "logout": "Log out",
     "searchPlaceholder": "Search",
     "searchEmpty": "Nothing found",
-    "shaderOn": "Turn the background shader on",
-    "shaderOff": "Turn the background shader off",
+    "shaderOn": "Start the background animation",
+    "shaderOff": "Stop the background animation",
     "searchEvents": "Search event log",
     "searchOrders": "Transaction",
     "searchSubscriptions": "Subscription",
@@ -1597,7 +1614,7 @@
       "brandNameLabel": "Brand name",
       "accentColorLabel": "Accent color",
       "presetsLabel": "Presets",
-      "shaderEnabledLabel": "Background shader",
+      "shaderEnabledLabel": "Background animation",
       "snowEnabledLabel": "Snow",
       "snowHint": "A seasonal touch: snow falls while you work and settles when you step away",
       "snowHintCabinet": "A seasonal touch: snow falls while a customer browses and settles when they step away",
@@ -1943,7 +1960,8 @@
         "recurring_retry_minutes": "Retry after a provider error",
         "recurring_max_overdue_hours": "Stop retrying after expiry",
         "recurring_notice_lead_hours": "Notice before charge",
-        "recurring_consent_prechecked": "Auto-renewal box ticked in advance"
+        "recurring_consent_prechecked": "Auto-renewal box ticked in advance",
+        "min_amount": "Minimum payment amount"
       },
       "choices": {
         "payment_methods": {
@@ -1969,7 +1987,13 @@
         "recurring_retry_minutes": "min",
         "recurring_max_overdue_hours": "h",
         "recurring_notice_lead_hours": "h"
-      }
+      },
+      "fieldHints": {
+        "min_amount": "A smaller payment is raised to this amount. Blank: the default for the gateway’s currency."
+      },
+      "defaultValue": "Default: {{value}}",
+      "amountInvalid": "From {{min}} to 9999, at most two decimal places.",
+      "amountInvalidWhole": "A whole number from {{min}} to 9999."
     },
     "webPush": {
       "title": "Push notifications",
@@ -2090,6 +2114,7 @@
       "title": "Cabinet sign-in",
       "description": "Manage web cabinet sign-in methods for customers",
       "restrictDomains": "Only allowed email domains",
+      "noDomainsWarning": "The list is empty: new customers can’t sign in by email. Add domains or turn this off.",
       "requireEmail": "Require an email after Telegram sign-in",
       "requireEmailHint": "Customers without an email can’t use the cabinet until they confirm one.",
       "allowedDomains": "Allowed domains",
@@ -2109,7 +2134,13 @@
         "title": "Captcha on email sign-in",
         "provider": "Provider",
         "siteKey": "Site key",
-        "secretKey": "Secret key"
+        "secretKey": "Secret key",
+        "mode": "When to ask",
+        "modes": {
+          "ALWAYS": "Always",
+          "SURGE": "On surge"
+        },
+        "modeHint": "“On surge” turns the captcha on by itself when sign-ups or trials in the bot and the cabinet run 5 times above a usual hour, and off an hour after the surge ends."
       },
       "guides": {
         "captcha": {
@@ -4104,6 +4135,7 @@
       "planDiscount": "{{percent}}% off · plan",
       "markup": "+{{percent}}% markup",
       "methodMarkup": "+{{percent}}% payment method markup",
+      "minAmountRaise": "Minimum payment: +{{amount}}",
       "customerEmail": "Receipt email",
       "idempotencyKey": "Idempotency key",
       "createdAt": "Created at",
@@ -5260,6 +5292,7 @@
     "GATEWAY_FIELD_INVALID_CHOICE": "Select an available payment mode.",
     "GATEWAY_RECOMMENDED_METHOD_INVALID": "This payment method isn’t offered by the gateway.",
     "GATEWAY_FIELD_OUT_OF_RANGE": "The value is outside the allowed range.",
+    "GATEWAY_MIN_AMOUNT_INVALID": "The minimum amount must be from 1 to 9999 and whole in a currency priced in whole units, or from 0.1 to 9999 with at most two decimals.",
     "GATEWAY_NOTICE_AFTER_CHARGE": "The auto-renewal notice must come no later than the charge: its lead can't be shorter than the charge lead.",
     "RECURRING_PAYMENT_IN_PROGRESS": "An automatic renewal payment for this subscription is already in progress.",
     "RECURRING_TERMS_CHANGED": "The auto-renewal terms changed. Review and confirm them again.",

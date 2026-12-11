@@ -172,7 +172,6 @@ function RateRow({
       rate: form.rate === initial.rate ? rate.rate : storedRate(form.rate, inverted),
       rounding_mode: form.rounding_mode,
       charm_ending: charmEnding,
-      min_amount: rate.min_amount,
     };
   };
 

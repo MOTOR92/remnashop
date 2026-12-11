@@ -47,21 +47,18 @@ def _rates(rub_rate: Decimal = Decimal("1")) -> CurrencyRateTable:
                 rate=Decimal("1"),
                 rounding_mode=RoundingMode.DECIMAL_2,
                 charm_ending=None,
-                min_amount=Decimal("0.01"),
             ),
             Currency.RUB: CurrencyRateDto(
                 currency=Currency.RUB,
                 rate=rub_rate,
                 rounding_mode=RoundingMode.INTEGER,
                 charm_ending=None,
-                min_amount=Decimal("1"),
             ),
             Currency.XTR: CurrencyRateDto(
                 currency=Currency.XTR,
                 rate=Decimal("1"),
                 rounding_mode=RoundingMode.INTEGER,
                 charm_ending=None,
-                min_amount=Decimal("1"),
             ),
         },
     )
@@ -176,21 +173,18 @@ def _charm_rates() -> CurrencyRateTable:
                 rate=Decimal("1"),
                 rounding_mode=RoundingMode.DECIMAL_2,
                 charm_ending=None,
-                min_amount=Decimal("0.01"),
             ),
             Currency.RUB: CurrencyRateDto(
                 currency=Currency.RUB,
                 rate=Decimal("1"),
                 rounding_mode=RoundingMode.INTEGER,
                 charm_ending=99,
-                min_amount=Decimal("1"),
             ),
             Currency.XTR: CurrencyRateDto(
                 currency=Currency.XTR,
                 rate=Decimal("1"),
                 rounding_mode=RoundingMode.INTEGER,
                 charm_ending=None,
-                min_amount=Decimal("1"),
             ),
         },
     )
@@ -564,6 +558,149 @@ def test_quote_price_without_method_markup_keeps_the_credit() -> None:
     )
 
     assert quote.method_change_credit == quote.change_credit == Decimal("300")
+
+
+def test_min_amount_raises_discounted_price() -> None:
+    quote = quote_price(
+        _plan(base_price=Decimal("300")),
+        30,
+        Currency.RUB,
+        _user(purchase_discount=95),
+        _rates(),
+        gateway_min_amount=Decimal("100"),
+    )
+
+    assert quote.plan_price == Decimal("15")
+    assert quote.final_price == Decimal("100")
+    assert quote.min_amount_raise == Decimal("85")
+    # discounts are as without the minimum
+    assert quote.discount_percent == 95
+
+
+def test_min_amount_below_price_changes_nothing() -> None:
+    quote = quote_price(
+        _plan(base_price=Decimal("300")),
+        30,
+        Currency.RUB,
+        _user(),
+        _rates(),
+        gateway_min_amount=Decimal("100"),
+    )
+
+    assert quote.final_price == Decimal("300")
+    assert quote.min_amount_raise == 0
+
+
+def test_min_amount_after_method_markup() -> None:
+    quote = quote_price(
+        _plan(base_price=Decimal("300")),
+        30,
+        Currency.RUB,
+        _user(purchase_discount=90),
+        _rates(),
+        method_markup_percent=Decimal("10"),
+        gateway_min_amount=Decimal("100"),
+    )
+
+    assert quote.plan_price == Decimal("30")
+    assert quote.final_price == Decimal("100")
+    # 30 + 10% = 33
+    assert quote.min_amount_raise == Decimal("67")
+
+
+def test_min_amount_on_plan_change_top_up_keeps_credit() -> None:
+    plan = _plan(base_price=Decimal("5000"), days=0)
+
+    quote = quote_price(
+        plan,
+        0,
+        Currency.RUB,
+        _user(),
+        _rates(),
+        change_credit=Decimal("4950"),
+        gateway_min_amount=Decimal("100"),
+    )
+
+    assert quote.change_credit == Decimal("4950")
+    assert quote.plan_price == Decimal("50")
+    assert quote.final_price == Decimal("100")
+    assert quote.min_amount_raise == Decimal("50")
+    assert quote.anchor_final_price == Decimal("100")
+
+
+def test_free_stays_free_under_min_amount() -> None:
+    quote = quote_price(
+        _plan(base_price=Decimal("300")),
+        30,
+        Currency.RUB,
+        _user(purchase_discount=100),
+        _rates(),
+        gateway_min_amount=Decimal("100"),
+    )
+
+    assert quote.final_price == 0
+    assert quote.min_amount_raise == 0
+
+
+def test_method_base_price_floored_by_min_amount() -> None:
+    quote = quote_price(
+        _plan(base_price=Decimal("50")),
+        30,
+        Currency.RUB,
+        _user(),
+        _rates(),
+        gateway_min_amount=Decimal("100"),
+    )
+
+    assert quote.method_base_price == Decimal("100")
+    assert quote.base_price == Decimal("50")
+
+
+def test_min_amount_does_not_inflate_the_method_change_credit() -> None:
+    quote = quote_price(
+        _plan(base_price=Decimal("50")),
+        30,
+        Currency.RUB,
+        _user(),
+        _rates(),
+        change_credit=Decimal("20"),
+        method_markup_percent=Decimal("10"),
+        gateway_min_amount=Decimal("100"),
+    )
+
+    assert quote.method_base_price == Decimal("100")
+    # 50 + 10% = 55 less (30 + 10% = 33), not the floored 100 less 33
+    assert quote.method_change_credit == Decimal("22")
+    assert quote.final_price == Decimal("100")
+    assert quote.min_amount_raise == Decimal("67")
+
+
+def test_min_amount_rounds_up_to_whole_units() -> None:
+    quote = quote_price(
+        _plan(base_price=Decimal("300")),
+        30,
+        Currency.RUB,
+        _user(purchase_discount=95),
+        _rates(),
+        gateway_min_amount=Decimal("99.40"),
+    )
+
+    # 99 would be below the gateway's minimum
+    assert quote.final_price == Decimal("100")
+    assert quote.min_amount_raise == Decimal("85")
+
+
+def test_min_amount_rounds_up_to_cents() -> None:
+    quote = quote_price(
+        _plan(base_price=Decimal("10")),
+        30,
+        Currency.USD,
+        _user(purchase_discount=95),
+        _rates(),
+        gateway_min_amount=Decimal("1.001"),
+    )
+
+    assert quote.final_price == Decimal("1.01")
 
 
 def _limited_plan() -> PlanDto:

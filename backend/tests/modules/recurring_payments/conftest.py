@@ -217,6 +217,19 @@ async def case(
     lifecycle = make_recurring_lifecycle(transaction_repository.session)
     provider = FakeYooKassa()
     dispatch = RecordingDispatch()
+    pricer = CheckoutPricer(
+        plan_repository,
+        user_repository,
+        make_eligibility(session),
+        pricing_repository,
+        uow,
+        promocode_repository,
+        subscription_repository,
+        settings_repository,
+        make_change_credit_calculator(session, remnawave_sdk),
+        GatewayRepository(session),
+        TransactionRepository(session),
+    )
     get_state = GetOwnRecurringPaymentUseCase(
         repository,
         transaction_repository,
@@ -225,6 +238,7 @@ async def case(
         uow,
         ShippedRecurringTermsTexts(),
         pricing_repository,
+        pricer,
     )
     async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as http:
         poller = RecurringPoller(
@@ -250,19 +264,7 @@ async def case(
             subscription_repository,
             user_repository,
             settings_repository,
-            CheckoutPricer(
-                plan_repository,
-                user_repository,
-                make_eligibility(session),
-                pricing_repository,
-                uow,
-                promocode_repository,
-                subscription_repository,
-                settings_repository,
-                make_change_credit_calculator(session, remnawave_sdk),
-                GatewayRepository(session),
-                TransactionRepository(session),
-            ),
+            pricer,
             uow,
         )
         debit = RecurringDebit(
@@ -299,4 +301,5 @@ async def case(
             source,
             provider,
             dispatch,
+            pricer,
         )

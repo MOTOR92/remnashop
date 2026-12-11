@@ -330,6 +330,8 @@ ntf-system-health-degraded = { $kind ->
         [host_memory_high] Память сервера занята на { $value }%.
         [outbox_stuck] Очередь событий не обрабатывается: дольше 5 минут ждут { $value }.
         [gateway_failures] Платежи через { $subject } не проходят: ошибок за час — { $value }.
+        [signup_surge] Всплеск регистраций: { $value } за последний час — намного больше обычного.
+        [trial_surge] Всплеск пробных подписок: { $value } за последний час — намного больше обычного.
         [smtp_failed] Почта не отправляется: { $subject ->
             [bulk] SMTP для рассылок
            *[main] основной SMTP
@@ -344,6 +346,8 @@ ntf-system-health-restored = { $kind ->
         [host_memory_high] Использование памяти сервера вернулось к норме.
         [outbox_stuck] Очередь событий снова обрабатывается.
         [gateway_failures] Платежи через { $subject } снова проходят.
+        [signup_surge] Регистрации вернулись к обычному уровню.
+        [trial_surge] Пробные подписки вернулись к обычному уровню.
         [smtp_failed] Почта снова отправляется: { $subject ->
             [bulk] SMTP для рассылок
            *[main] основной SMTP

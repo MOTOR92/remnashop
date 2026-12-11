@@ -814,6 +814,7 @@ async def test_sum_paid_promocode_discounts_leaves_out_the_plan_discount(
         order = await transaction_repository.create(
             replace(
                 _order_dto(user_id=user_id, plan_id=plan_id, idempotency_key="promo-plan"),
+                plan_snapshot=make_plan_snapshot(plan_id=plan_id, price_paid=Decimal("360")),
                 plan_discount_percent=20,
                 discount_percent=10,
                 discount_source=DiscountSource.PERSONAL,

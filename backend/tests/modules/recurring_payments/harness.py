@@ -179,6 +179,7 @@ class RecurringCase:
     source: Any
     provider: FakeYooKassa
     dispatch: RecordingDispatch
+    pricer: Any
 
     async def get_state(
         self, actor: Any, subscription_id: int, channel: PurchaseChannel = PurchaseChannel.BOT

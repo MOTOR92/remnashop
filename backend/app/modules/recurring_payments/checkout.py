@@ -105,6 +105,7 @@ class RecurringCheckoutConsent:
             locale=data.legal_locale or actor.language,
             channel=data.channel,
             method_markup_percent=quote.method_markup_percent,
+            gateway_min_amount=quote.gateway_min_amount,
         )
         if not recurring_allowed or data.recurring_terms_id != terms.terms_id:
             raise ConflictError(

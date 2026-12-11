@@ -28,6 +28,7 @@ from app.modules.overview.system_health import (
     GATEWAY_FAILED_WINDOW,
     OUTBOX_STUCK_AFTER,
     read_health_problems,
+    read_surge_problems,
 )
 from app.modules.plans import PlanDto, PlanRepository
 from app.modules.settings import (
@@ -43,7 +44,7 @@ from app.modules.subscriptions import (
     read_panel_sync_status,
 )
 from app.modules.transactions import TransactionRepository, TransactionStatsRepository
-from app.modules.users import UserRepository
+from app.modules.users import UserRepository, UserStatsRepository
 
 _UNFULFILLED_AFTER: Final[timedelta] = timedelta(minutes=10)
 _UNFULFILLED_WINDOW: Final[timedelta] = timedelta(days=7)
@@ -77,6 +78,7 @@ class GetAttentionUseCase(UseCase[None, AttentionDto]):
         transaction_stats: TransactionStatsRepository,
         backup_repository: BackupRepository,
         subscription_stats: SubscriptionStatsRepository,
+        user_stats: UserStatsRepository,
         settings_repository: SettingsRepository,
         broadcast_repository: BroadcastRepository,
         outbox_repository: EventOutboxRepository,
@@ -93,6 +95,7 @@ class GetAttentionUseCase(UseCase[None, AttentionDto]):
         self._transaction_stats = transaction_stats
         self._backup_repository = backup_repository
         self._subscription_stats = subscription_stats
+        self._user_stats = user_stats
         self._settings_repository = settings_repository
         self._broadcast_repository = broadcast_repository
         self._outbox_repository = outbox_repository
@@ -113,6 +116,7 @@ class GetAttentionUseCase(UseCase[None, AttentionDto]):
             items += await self._outbox_stuck()
             items += await self._outbox_poisoned()
             items += await self._gateway_failures(perms)
+            items += await self._surges(perms)
             items += await self._backup_failed(perms)
             items += await self._backup_overdue(perms)
             items += await self._broadcasts(perms)
@@ -338,6 +342,22 @@ class GetAttentionUseCase(UseCase[None, AttentionDto]):
                 count=stats.unprocessed_count,
                 since=stats.oldest_occurred_at,
             )
+        ]
+
+    async def _surges(self, perms: set[Permission]) -> list[AttentionItemDto]:
+        visible = {
+            AttentionKind.SIGNUP_SURGE: Permission.USERS_VIEW in perms,
+            AttentionKind.TRIAL_SURGE: Permission.SUBSCRIPTIONS_VIEW in perms,
+        }
+        if not any(visible.values()):
+            return []
+        problems = await read_surge_problems(
+            self._user_stats, self._subscription_stats, datetime_now()
+        )
+        return [
+            AttentionItemDto(kind=p.kind, severity="warning", count=p.value or 0)
+            for p in problems
+            if visible[p.kind]
         ]
 
     async def _smtp_failed(self, perms: set[Permission]) -> list[AttentionItemDto]:

@@ -28,6 +28,8 @@ import {
   UserX,
   Wrench,
   X,
+  Gift,
+  UserPlus,
 } from "lucide-react";
 import { useEffect, useState, type ComponentType } from "react";
 import { useTranslation } from "react-i18next";
@@ -81,6 +83,8 @@ const KIND_ICON: Record<AttentionKind, ComponentType<{ className?: string }>> = 
   panel_unavailable: CloudOff,
   node_offline: ServerOff,
   gateway_failures: CreditCard,
+  signup_surge: UserPlus,
+  trial_surge: Gift,
   smtp_failed: MailX,
   backup_failed: DatabaseX,
   backup_overdue: DatabaseBackup,
@@ -127,6 +131,12 @@ const backupsLink: AttentionLink = {
   allowed: settingsTabAllowed("backups"),
 };
 
+const cabinetAuthLink: AttentionLink = {
+  to: "/dashboard/settings/cabinet",
+  label: "dashboard.attention.actions.cabinetAuth",
+  allowed: settingsTabAllowed("cabinet"),
+};
+
 // node and panel items have none: those are managed in Remnawave; processes and
 // the event queue are fixed on the server
 const KIND_LINK: Partial<Record<AttentionKind, AttentionLink>> = {
@@ -135,6 +145,8 @@ const KIND_LINK: Partial<Record<AttentionKind, AttentionLink>> = {
     label: "dashboard.attention.actions.gateways",
     allowed: settingsTabAllowed("gateways"),
   },
+  signup_surge: cabinetAuthLink,
+  trial_surge: cabinetAuthLink,
   smtp_failed: {
     to: "/dashboard/settings/cabinet",
     label: "dashboard.attention.actions.email",
@@ -237,6 +249,12 @@ function itemText(item: AttentionItem, t: TFunction, language: string): { title:
           gateway: t(`settings.gateways.types.${item.subject}` as ParseKeys, { defaultValue: item.subject ?? "" }),
         }),
         sub: counted("dashboard.attention.gatewayFailures.sub"),
+      };
+    case "signup_surge":
+    case "trial_surge":
+      return {
+        title: t(`dashboard.attention.${KIND_KEY[item.kind]}.title` as ParseKeys),
+        sub: counted(`dashboard.attention.${KIND_KEY[item.kind]}.sub` as ParseKeys),
       };
     case "smtp_failed":
       return {
@@ -346,6 +364,8 @@ const KIND_KEY: Record<AttentionKind, string> = {
   panel_unavailable: "panelUnavailable",
   node_offline: "nodeOffline",
   gateway_failures: "gatewayFailures",
+  signup_surge: "signupSurge",
+  trial_surge: "trialSurge",
   smtp_failed: "smtpFailed",
   backup_failed: "backupFailed",
   backup_overdue: "backupOverdue",

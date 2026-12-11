@@ -1,18 +1,13 @@
 from datetime import datetime
-from typing import Final, Optional
+from typing import Optional
 
 from app.core.constants import GRACE_ENTRY_WINDOW
 from app.core.enums import SubscriptionStatus
 from app.core.utils.time import truncate_to_ms
 from app.modules.plans import PlanDto
 from app.modules.settings import GraceSettingsDto
-from app.modules.subscriptions.dto import SubscriptionDto
+from app.modules.subscriptions.dto import LIVE_STATUSES, SubscriptionDto
 from app.modules.subscriptions.unlimited import expiry_after
-
-# what a row the panel expired may still say when the expiry webhook was lost
-LIVE_STATUSES: Final[frozenset[SubscriptionStatus]] = frozenset(
-    {SubscriptionStatus.ACTIVE, SubscriptionStatus.LIMITED}
-)
 
 
 def can_renew(subscription: SubscriptionDto, plan: Optional[PlanDto]) -> bool:

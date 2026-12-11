@@ -11,18 +11,23 @@ from app.core.events import EVENT_ROW_FIELDS, SystemEvent
 from app.core.ports import EventPublisher
 from app.core.usecase import UseCase
 from app.core.utils.time import datetime_now
+from app.modules.cabinet_auth import keep_surge_captcha_on
 from app.modules.event_log import EventOutboxRepository
 from app.modules.notifications import DeliverNotificationDto, DeliverNotificationUseCase
 from app.modules.overview.dto import AttentionKind
 from app.modules.overview.events import SystemHealthDegradedEvent, SystemHealthRestoredEvent
 from app.modules.overview.system_health import (
+    SURGE_KINDS,
     HealthState,
     advance,
     drop_worker_consequences,
     read_health_problems,
     read_service_problems,
+    read_surge_problems,
 )
+from app.modules.subscriptions import SubscriptionStatsRepository
 from app.modules.transactions import TransactionStatsRepository
+from app.modules.users import UserStatsRepository
 
 _STATE_KEY: Final[str] = f"{REDIS_KEY_PREFIX}system_health:state"
 
@@ -38,6 +43,8 @@ class CheckSystemHealthUseCase(UseCase[None, None]):
         deliver_notification_use_case: DeliverNotificationUseCase,
         outbox_repository: EventOutboxRepository,
         transaction_stats: TransactionStatsRepository,
+        user_stats: UserStatsRepository,
+        subscription_stats: SubscriptionStatsRepository,
     ) -> None:
         self._redis = redis
         self._uow = uow
@@ -45,15 +52,21 @@ class CheckSystemHealthUseCase(UseCase[None, None]):
         self._deliver_notification_use_case = deliver_notification_use_case
         self._outbox_repository = outbox_repository
         self._transaction_stats = transaction_stats
+        self._user_stats = user_stats
+        self._subscription_stats = subscription_stats
 
     async def _execute(self, actor: Actor, data: None) -> None:
         raw = await self._redis.get(_STATE_KEY)
         state = HealthState(**json.loads(raw)) if raw else HealthState(streaks={}, alerted={})
         problems = await read_health_problems(self._redis)
+        now = datetime_now()
         async with self._uow:
             problems += await read_service_problems(
-                self._redis, self._outbox_repository, self._transaction_stats, datetime_now()
+                self._redis, self._outbox_repository, self._transaction_stats, now
             )
+            problems += await read_surge_problems(self._user_stats, self._subscription_stats, now)
+        if any(p.kind in SURGE_KINDS for p in problems):
+            await keep_surge_captcha_on(self._redis)
         transition = advance(state, drop_worker_consequences(state, problems))
         events: list[SystemEvent] = [
             SystemHealthDegradedEvent(kind=p.kind, subject=p.subject or "", value=p.value or 0)

@@ -21,8 +21,12 @@ export function Spinner({ size, className = "" }: SpinnerProps) {
   }, []);
 
   return (
-    <div className={`flex flex-1 items-center justify-center text-muted-foreground ${size ? STATE_PADDING[size] : ""} ${className}`}>
-      {isVisible && <Loader2 className="size-5 animate-spin" />}
+    <div
+      data-spinner
+      className={`flex flex-1 items-center justify-center text-muted-foreground ${size ? STATE_PADDING[size] : ""} ${className}`}
+    >
+      {/* hidden, not absent: showing it must not change the block's height */}
+      <Loader2 className={`size-5 animate-spin ${isVisible ? "" : "invisible"}`} />
     </div>
   );
 }

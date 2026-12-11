@@ -7,7 +7,7 @@ from app.core.enums import PaymentGatewayType, PurchaseType, SubscriptionStatus,
 from app.core.security.permissions import Permission
 from app.core.usecase import UseCase
 from app.modules.gateways import GatewayRepository, yookassa_recurring_enabled
-from app.modules.pricing import PricingRepository, apply_markup
+from app.modules.pricing import PricingRepository
 from app.modules.recurring_payments.dto import GetOwnRecurringPaymentDto, RecurringPaymentStateDto
 from app.modules.recurring_payments.policy import (
     RecurringState,
@@ -17,9 +17,9 @@ from app.modules.recurring_payments.policy import (
 )
 from app.modules.recurring_payments.ports import RecurringTermsTexts
 from app.modules.recurring_payments.repository import RecurringPaymentRepository
-from app.modules.recurring_payments.terms import build_recurring_terms
+from app.modules.recurring_payments.terms import build_recurring_terms, renewal_amount_limit
 from app.modules.subscriptions import SubscriptionRepository, get_owned_target
-from app.modules.transactions import TransactionRepository, YooKassaGateway
+from app.modules.transactions import CheckoutPricer, TransactionRepository, YooKassaGateway
 from app.modules.users import UserDto
 
 
@@ -37,6 +37,7 @@ class GetOwnRecurringPaymentUseCase(
         uow: UnitOfWork,
         recurring_terms_texts: RecurringTermsTexts,
         pricing_repository: PricingRepository,
+        pricer: CheckoutPricer,
     ) -> None:
         self._recurring = recurring_repository
         self._transactions = transaction_repository
@@ -45,6 +46,7 @@ class GetOwnRecurringPaymentUseCase(
         self._uow = uow
         self._recurring_terms_texts = recurring_terms_texts
         self._pricing = pricing_repository
+        self._pricer = pricer
 
     async def _execute(
         self, actor: UserDto, data: GetOwnRecurringPaymentDto
@@ -65,13 +67,23 @@ class GetOwnRecurringPaymentUseCase(
                 if mandate and mandate.source_transaction_id is not None
                 else None
             )
-            # the card was saved paying with that method: renewals carry its markup
-            amount_limit = source.base_price if source else ZERO_AMOUNT
-            if source and source.method_markup_percent:
-                rates = await self._pricing.get_rate_table()
-                amount_limit = apply_markup(
-                    amount_limit, rates.for_currency(source.currency), source.method_markup_percent
-                )
+            rates = await self._pricing.get_rate_table() if source else None
+        # a consent given now is held to the gateway's current minimum
+        min_amount = (
+            await self._pricer.gateway_min_amount(PaymentGatewayType.YOOKASSA, source.currency)
+            if source and source.base_price > 0
+            else None
+        )
+        amount_limit = (
+            renewal_amount_limit(
+                source.base_price,
+                rates.for_currency(source.currency),
+                source.method_markup_percent,
+                min_amount,
+            )
+            if source and rates
+            else ZERO_AMOUNT
+        )
         reason = mandate.last_error if mandate else None
         available = bool(
             mandate
@@ -137,6 +149,7 @@ class GetOwnRecurringPaymentUseCase(
                 locale=actor.language,
                 channel=data.channel,
                 method_markup_percent=source.method_markup_percent,
+                gateway_min_amount=min_amount,
             )
             if available and source
             else None
@@ -156,7 +169,10 @@ class GetOwnRecurringPaymentUseCase(
                 payment_pending and mandate and mandate.submitted_at is not None
             ),
             next_retry_at=next_retry_at,
-            amount_limit=source.base_price if source else None,
+            # what a renewal may charge: the consent's limit, else what a consent given now holds
+            amount_limit=(
+                None if source is None else authorized.amount_limit if authorized else amount_limit
+            ),
             currency=source.currency if source else None,
             duration_days=source.duration_days if source else None,
             next_payment_at=next_payment_at,

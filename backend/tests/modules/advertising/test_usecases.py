@@ -446,7 +446,6 @@ async def test_get_ad_link_stats_converts_revenue_with_a_non_unit_rate(
             rate=Decimal("90"),
             rounding_mode=RoundingMode.INTEGER,
             charm_ending=None,
-            min_amount=Decimal("10"),
         )
     )
 

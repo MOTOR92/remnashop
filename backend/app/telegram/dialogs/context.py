@@ -50,7 +50,7 @@ async def build_condition_data(
     admin configures behaves the same whichever window they put it in. Device
     data is not in here: it costs a panel call, and only the devices window
     itself needs it."""
-    working = [s for s in active if s.status == SubscriptionStatus.ACTIVE and s.url]
+    working = [s for s in active if s.customer_status is SubscriptionStatus.ACTIVE and s.url]
     if selected_id is None:
         # a working one first, so "Connect" links to what connects
         subscription = working[0] if working else (active[0] if active else None)
@@ -87,7 +87,7 @@ async def build_condition_data(
         "subscription": subscription,
         "has_subscription": subscription is not None,
         "connectable": subscription is not None
-        and subscription.status == SubscriptionStatus.ACTIVE,
+        and subscription.customer_status is SubscriptionStatus.ACTIVE,
         # a free trial is one tap; a paid one opens its purchase
         "trial_available": offers_trial and trial.is_free,
         "trial_paid_available": offers_trial and not trial.is_free,

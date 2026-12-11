@@ -512,6 +512,7 @@ ntf-recurring =
 msg-purchase-pay = Заказ создан. Нажмите кнопку ниже, чтобы оплатить.
 msg-purchase-link-choice = У вас уже есть подписка { $plan_name }. Продлить её или купить ещё одну?
 msg-purchase-new-choice = У вас уже есть оплаченная подписка. Вы уверены, что хотите купить ещё одну, а не продлить действующую?
+msg-purchase-renew-choice = У вас уже есть оплаченная подписка { $plan_name }. Продлить её или купить ещё одну?
 
 btn-purchase =
     .duration = { $period } — { $is_free ->
@@ -524,9 +525,12 @@ btn-purchase =
     .back-duration-icon = ⬅️
     .back-method = Изменить способ оплаты
     .back-method-icon = ⬅️
-    .method = { $gateway } — { $price } { $currency_symbol }{ $markup ->
-        [0] {""}
-       *[other] {" "}(+{ $markup }%)
+    .method = { $gateway } — { $price } { $currency_symbol }{ $min_amount ->
+        [1] {" "}(минимальный платёж)
+       *[other] { $markup ->
+            [0] {""}
+           *[other] {" "}(+{ $markup }%)
+        }
     }
     .pay = Оплатить
     .pay-icon = 💳
@@ -542,6 +546,10 @@ btn-purchase =
     .confirm-new-icon = ✅
     .cancel-new = Отмена
     .cancel-new-icon = ❌
+    .renew-instead = Продлить
+    .renew-instead-icon = 🔄
+    .buy-another = Купить ещё одну
+    .buy-another-icon = 💸
 
 msg-payment-result-success =
     <b>✅ Оплата прошла успешно!</b>

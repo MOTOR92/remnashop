@@ -21,10 +21,10 @@ from app.modules.pricing.dto import (
 
 # rate is per 1 USD (the default anchor): RUB at Steam's in-game rate, XTR at
 # Telegram's ~$0.013 payout per star
-_SEED_RATES: Final[dict[Currency, tuple[Decimal, RoundingMode, None, Decimal]]] = {
-    Currency.USD: (Decimal("1"), RoundingMode.DECIMAL_2, None, Decimal("0.01")),
-    Currency.RUB: (Decimal("85"), RoundingMode.INTEGER, None, Decimal("10")),
-    Currency.XTR: (Decimal("77"), RoundingMode.INTEGER, None, Decimal("1")),
+_SEED_RATES: Final[dict[Currency, tuple[Decimal, RoundingMode, None]]] = {
+    Currency.USD: (Decimal("1"), RoundingMode.DECIMAL_2, None),
+    Currency.RUB: (Decimal("85"), RoundingMode.INTEGER, None),
+    Currency.XTR: (Decimal("77"), RoundingMode.INTEGER, None),
 }
 
 
@@ -56,7 +56,6 @@ class PricingRepository:
                         "rate": (_SEED_RATES[currency][0] / per_anchor).quantize(RATE_PRECISION),
                         "rounding_mode": _SEED_RATES[currency][1],
                         "charm_ending": _SEED_RATES[currency][2],
-                        "min_amount": _SEED_RATES[currency][3],
                     }
                     for currency in missing
                 ]
@@ -107,7 +106,6 @@ class PricingRepository:
         row.rate = data.rate.quantize(RATE_PRECISION)
         row.rounding_mode = data.rounding_mode
         row.charm_ending = data.charm_ending
-        row.min_amount = data.min_amount
 
         await self.session.flush()
         await self.session.refresh(row)

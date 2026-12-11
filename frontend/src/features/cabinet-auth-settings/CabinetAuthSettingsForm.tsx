@@ -10,6 +10,7 @@ import {
   updateCabinetAuthSettings,
   updateOAuthSettings,
   type CabinetAuthSettings,
+  type CaptchaMode,
   type CaptchaProvider,
   type UpdateCabinetAuthSettingsPayload,
   type UpdateOAuthSettingsPayload,
@@ -54,13 +55,14 @@ const METHODS: { key: MethodKey; label: Exclude<GuideMethod, "captcha">; icon: C
 ];
 
 // what the card's Save writes to cabinet settings: every switch and the captcha choice
-type Draft = Pick<CabinetAuthSettings, MethodKey | "restrict_email_domains" | "email_required" | "captcha_enabled" | "captcha_provider">;
+type Draft = Pick<CabinetAuthSettings, MethodKey | "restrict_email_domains" | "email_required" | "captcha_enabled" | "captcha_provider" | "captcha_mode">;
 const DRAFT_KEYS: (keyof Draft)[] = [
   ...METHODS.map((method) => method.key),
   "restrict_email_domains",
   "email_required",
   "captcha_enabled",
   "captcha_provider",
+  "captcha_mode",
 ];
 
 function draftOf(settings: CabinetAuthSettings): Draft {
@@ -78,6 +80,7 @@ const CAPTCHA_PROVIDERS: { key: CaptchaProvider; label: string }[] = [
   { key: "TURNSTILE", label: "Cloudflare Turnstile" },
   { key: "HCAPTCHA", label: "hCaptcha" },
 ];
+const CAPTCHA_MODES: CaptchaMode[] = ["ALWAYS", "SURGE"];
 
 /** Cabinet sign-in: the methods, email-domain limit and captcha, all saved by the card's one Save.
  *  OAuth credentials live in OAuth settings under their own permission: Save sends them second. */
@@ -146,6 +149,9 @@ export function CabinetAuthSettingsForm({ emailVersion }: { emailVersion: number
     );
   const setCredential = (method: OAuthMethod, field: "id" | "secret", value: string) =>
     setCredentials((prev) => ({ ...prev, [method]: { ...prev[method], [field]: value } }));
+
+  // restricted to an empty list: no new customer can sign in by email
+  const hasNoDomains = state.kind === "ready" && state.data.allowed_email_domains.length === 0;
 
   const validation = useFieldValidation<"siteKey" | "secretKey">();
   // switched on with no keys stored: both have to come with this save
@@ -236,8 +242,11 @@ export function CabinetAuthSettingsForm({ emailVersion }: { emailVersion: number
             // 2px past the panel's 14px: the switch under the row's own (16px in)
             <div className="flex flex-col gap-3">
               <div className="flex items-center gap-3 pr-0.5">
-                <span className="min-w-0 flex-1 text-sm font-medium text-foreground">
-                  {t("settings.cabinetAuth.restrictDomains")}
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="text-sm font-medium text-foreground">{t("settings.cabinetAuth.restrictDomains")}</span>
+                  {current.restrict_email_domains && hasNoDomains && (
+                    <span className="text-xs text-warning">{t("settings.cabinetAuth.noDomainsWarning")}</span>
+                  )}
                 </span>
                 <Button variant="glass" size="sm" onClick={() => setIsDomainsOpen(true)}>
                   {t("settings.cabinetAuth.domainsList")}
@@ -323,14 +332,24 @@ export function CabinetAuthSettingsForm({ emailVersion }: { emailVersion: number
                   canToggle={canManage}
                   canEdit={canManage}
                   extra={
-                    <Field label={t("settings.cabinetAuth.captcha.provider")}>
-                      <PillTabs
-                        items={CAPTCHA_PROVIDERS}
-                        activeKey={draft.captcha_provider}
-                        onSelect={(value) => setFlag("captcha_provider", value)}
-                        disabled={!canManage}
-                      />
-                    </Field>
+                    <>
+                      <Field label={t("settings.cabinetAuth.captcha.provider")}>
+                        <PillTabs
+                          items={CAPTCHA_PROVIDERS}
+                          activeKey={draft.captcha_provider}
+                          onSelect={(value) => setFlag("captcha_provider", value)}
+                          disabled={!canManage}
+                        />
+                      </Field>
+                      <Field label={t("settings.cabinetAuth.captcha.mode")} hint={t("settings.cabinetAuth.captcha.modeHint")}>
+                        <PillTabs
+                          items={CAPTCHA_MODES.map((mode) => ({ key: mode, label: t(`settings.cabinetAuth.captcha.modes.${mode}`) }))}
+                          activeKey={draft.captcha_mode}
+                          onSelect={(value) => setFlag("captcha_mode", value)}
+                          disabled={!canManage}
+                        />
+                      </Field>
+                    </>
                   }
                   fields={[
                     {

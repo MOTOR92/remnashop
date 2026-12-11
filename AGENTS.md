@@ -150,7 +150,7 @@ Alembic with a **version chain** (since 2026-11-06), numbered revisions: `1000_i
 
 ### Reuse before writing
 
-Search the module and `app/core` first. Often re-implemented: `subscriptions.get_owned_target` (a customer's own subscription), `users.get_visible_target`/`visible_user`/`assert_manageable` (another user, hidden staff), `users.detail_roles` (which roles an actor may see — never a hand-written `Role.in_([...])`), `core.events.changed_fields`, `core.db.filters.in_ids`, `core.constants` page/search limits, `telegram.i18n.format_datetime`/`format_date`, `core.telegram_api.bot_client`.
+Search the module and `app/core` first. Often re-implemented: `subscriptions.get_owned_target` (a customer's own subscription), `SubscriptionDto.customer_status` (the status a customer sees, or a check made on their behalf), `users.get_visible_target`/`visible_user`/`assert_manageable` (another user, hidden staff), `users.detail_roles` (which roles an actor may see — never a hand-written `Role.in_([...])`), `core.events.changed_fields`, `core.db.filters.in_ids`, `core.constants` page/search limits, `telegram.i18n.format_datetime`/`format_date`, `core.telegram_api.bot_client`.
 
 ### Permissions
 

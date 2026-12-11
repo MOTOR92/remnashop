@@ -41,7 +41,6 @@ class CurrencyRateDto(BaseDto):
     rate: Decimal
     rounding_mode: RoundingMode
     charm_ending: Optional[int]
-    min_amount: Decimal
 
 
 @dataclass(frozen=True)
@@ -74,4 +73,3 @@ class UpdateCurrencyRateDto:
     rate: Decimal
     rounding_mode: RoundingMode
     charm_ending: Optional[int]
-    min_amount: Decimal

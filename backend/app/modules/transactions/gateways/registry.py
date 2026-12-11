@@ -69,3 +69,8 @@ def gateway_currency(gateway_type: PaymentGatewayType, settings: dict[str, str])
         except ValueError:
             pass
     return GATEWAY_REGISTRY[gateway_type].currency
+
+
+class RegistryGatewayCurrencies:
+    def currency_of(self, gateway_type: PaymentGatewayType, values: dict[str, str]) -> Currency:
+        return gateway_currency(gateway_type, values)

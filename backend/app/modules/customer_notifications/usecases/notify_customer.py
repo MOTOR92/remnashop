@@ -522,7 +522,10 @@ class NotifyCustomerUseCase(UseCase[NotifyCustomerDto, None]):
             return None
         if data.event_type == SubscriptionTrafficThresholdEvent.__name__:
             # limited, expired or gone since the panel sent it: nothing left to warn about
-            if subscription is None or subscription.status is not SubscriptionStatus.ACTIVE:
+            if (
+                subscription is None
+                or subscription.customer_status is not SubscriptionStatus.ACTIVE
+            ):
                 return None
             args |= await self._traffic_threshold_args(subscription)
         return replace(data, args=args)

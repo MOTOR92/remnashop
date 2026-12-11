@@ -2,7 +2,7 @@ from collections.abc import Iterable
 from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
 from typing import Final, Optional, Protocol, Union
 
-from app.core.constants import ZERO_AMOUNT
+from app.core.constants import ONE_CENT, ZERO_AMOUNT
 from app.core.enums import Currency, RoundingMode
 from app.core.error_codes import ErrorCode
 from app.core.exceptions import ValidationError
@@ -15,6 +15,10 @@ from app.modules.pricing.dto import (
 )
 
 _HUNDRED: Final[Decimal] = Decimal("100")
+_SMALLEST_AMOUNTS: Final[dict[RoundingMode, Decimal]] = {
+    RoundingMode.INTEGER: Decimal(1),
+    RoundingMode.DECIMAL_2: ONE_CENT,
+}
 
 
 def _apply_rounding(raw: Decimal, mode: RoundingMode) -> Decimal:
@@ -48,14 +52,16 @@ def round_amount(amount: Decimal, rate: CurrencyRateDto, *, charm: bool = True) 
     rounded = _apply_rounding(amount, rate.rounding_mode)
     if charm and rate.charm_ending is not None:
         rounded = _apply_charm(rounded, rate.rounding_mode, rate.charm_ending)
-    rounded = max(rounded, rate.min_amount)
+    if amount > 0 and rounded <= 0:
+        # a paid price rounded down to 0 would be a free one
+        return _SMALLEST_AMOUNTS[rate.rounding_mode]
     return _apply_rounding(rounded, rate.rounding_mode)
 
 
 def apply_discounts(price: Decimal, rate: CurrencyRateDto, *percents: int) -> Decimal:
     """The price with each percent off in turn: -20% and -10% make -28%, 100% makes it free."""
     if price == 0 or any(percent >= 100 for percent in percents):
-        # free stays free: min_amount would otherwise lift it
+        # free stays free
         return ZERO_AMOUNT
     if not any(percents):
         return price
@@ -82,10 +88,10 @@ def resolve_price(
     rate: CurrencyRateDto = rates.for_currency(currency)
 
     if base_anchor == 0:
-        # a free trial stays free in every currency, past min_amount and pins
+        # a free trial stays free in every currency, past pins
         return ZERO_AMOUNT
     if override is not None:
-        return max(override, rate.min_amount)
+        return override
 
     return round_amount(base_anchor * rate.rate, rate)
 

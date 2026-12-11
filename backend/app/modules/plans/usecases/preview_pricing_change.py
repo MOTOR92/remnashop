@@ -151,7 +151,6 @@ class PreviewPricingChangeUseCase(UseCase[PricingChangePreviewDto, PricingDiffDt
                     "rate": data.rate.rate,
                     "rounding_mode": data.rate.rounding_mode,
                     "charm_ending": data.rate.charm_ending,
-                    "min_amount": data.rate.min_amount,
                 }
             )
             return CurrencyRateTable(anchor=table.anchor, rows=rows), BasePriceAdjustmentDto()

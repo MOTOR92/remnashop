@@ -324,6 +324,8 @@ ntf-system-health-degraded = { $kind ->
         [host_memory_high] Server memory is { $value }% used.
         [outbox_stuck] The event queue is not being processed: { $value } waiting over 5 minutes.
         [gateway_failures] Payments through { $subject } are failing: { $value } failures in the last hour.
+        [signup_surge] Sign-up surge: { $value } in the last hour, far above the usual.
+        [trial_surge] Trial surge: { $value } trials in the last hour, far above the usual.
         [smtp_failed] Email is not being sent: the { $subject ->
             [bulk] broadcast SMTP
            *[main] main SMTP
@@ -338,6 +340,8 @@ ntf-system-health-restored = { $kind ->
         [host_memory_high] Server memory usage is back to normal.
         [outbox_stuck] The event queue is being processed again.
         [gateway_failures] Payments through { $subject } go through again.
+        [signup_surge] Sign-ups are back to the usual level.
+        [trial_surge] Trials are back to the usual level.
         [smtp_failed] Email is being sent again: the { $subject ->
             [bulk] broadcast SMTP
            *[main] main SMTP

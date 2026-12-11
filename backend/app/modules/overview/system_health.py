@@ -4,12 +4,15 @@ from typing import Final, Optional
 
 from redis.asyncio import Redis
 
+from app.core.dto import RecentCountsDto
 from app.core.host_metrics import read_host_disk
 from app.core.runtime_heartbeat import read_host_memory, read_runtime_heartbeats
 from app.modules.email import read_smtp_failure
 from app.modules.event_log import EventOutboxRepository
 from app.modules.overview.dto import AttentionKind
+from app.modules.subscriptions import SubscriptionStatsRepository
 from app.modules.transactions import TransactionStatsRepository
+from app.modules.users import UserStatsRepository
 
 WATCHED_PROCESSES: Final[tuple[str, ...]] = ("worker", "scheduler")
 DISK_CRITICAL_PERCENT: Final[int] = 90
@@ -19,6 +22,15 @@ EVENT_LOOP_LAG_MS: Final[int] = 500
 OUTBOX_STUCK_AFTER: Final[timedelta] = timedelta(minutes=5)
 GATEWAY_FAILED_SPIKE: Final[int] = 5
 GATEWAY_FAILED_WINDOW: Final[timedelta] = timedelta(hours=1)
+SURGE_WINDOW: Final[timedelta] = timedelta(hours=1)
+SURGE_BASELINE: Final[timedelta] = timedelta(days=7)
+SURGE_FACTOR: Final[int] = 5
+# a small or new shop has no baseline worth multiplying
+SURGE_FLOOR: Final[dict[AttentionKind, int]] = {
+    AttentionKind.SIGNUP_SURGE: 30,
+    AttentionKind.TRIAL_SURGE: 20,
+}
+SURGE_KINDS: Final[frozenset[AttentionKind]] = frozenset(SURGE_FLOOR)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -68,6 +80,32 @@ async def read_health_problems(redis: Redis) -> list[HealthProblem]:
     return problems
 
 
+def surge_problem(kind: AttentionKind, counts: RecentCountsDto) -> Optional[HealthProblem]:
+    hourly = counts.baseline / (SURGE_BASELINE / SURGE_WINDOW)
+    if counts.recent < max(SURGE_FLOOR[kind], SURGE_FACTOR * hourly):
+        return None
+    return HealthProblem(kind=kind, value=counts.recent)
+
+
+async def read_surge_problems(
+    user_stats: UserStatsRepository,
+    subscription_stats: SubscriptionStatsRepository,
+    now: datetime,
+) -> list[HealthProblem]:
+    baseline_from, recent_from = now - SURGE_WINDOW - SURGE_BASELINE, now - SURGE_WINDOW
+    problems = (
+        surge_problem(
+            AttentionKind.SIGNUP_SURGE,
+            await user_stats.count_registrations(baseline_from, recent_from),
+        ),
+        surge_problem(
+            AttentionKind.TRIAL_SURGE,
+            await subscription_stats.count_trials_started(baseline_from, recent_from),
+        ),
+    )
+    return [p for p in problems if p is not None]
+
+
 async def read_service_problems(
     redis: Redis,
     outbox_repository: EventOutboxRepository,
@@ -105,6 +143,9 @@ ALERT_AFTER_CHECKS: Final[dict[AttentionKind, int]] = {
     AttentionKind.GATEWAY_FAILURES: 1,
     # a send that fails and is retried fine a minute later isn't worth a message
     AttentionKind.SMTP_FAILED: 2,
+    # an hour's count is already past its threshold
+    AttentionKind.SIGNUP_SURGE: 1,
+    AttentionKind.TRIAL_SURGE: 1,
 }
 RESTORE_AFTER_CHECKS: Final[int] = 3
 

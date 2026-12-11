@@ -111,6 +111,7 @@ async def quote_checkout(
         final_price=quote.final_price,
         currency=payload.currency,
         method_markup_percent=quote.method_markup_percent,
+        min_amount_raise=quote.min_amount_raise,
     )
 
 

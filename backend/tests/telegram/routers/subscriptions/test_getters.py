@@ -63,7 +63,13 @@ def _user() -> MagicMock:
 
 
 def _subscription(id: int, url: str) -> MagicMock:
-    return MagicMock(id=id, url=url, status=SubscriptionStatus.ACTIVE, effective_device_limit=1)
+    return MagicMock(
+        id=id,
+        url=url,
+        status=SubscriptionStatus.ACTIVE,
+        customer_status=SubscriptionStatus.ACTIVE,
+        effective_device_limit=1,
+    )
 
 
 async def test_condition_data_uses_the_selected_subscription() -> None:
@@ -91,7 +97,7 @@ async def test_condition_data_without_a_selection_uses_the_first_subscription() 
 
 async def test_condition_data_without_a_selection_links_the_first_working_subscription() -> None:
     limited = _subscription(1, "https://a")
-    limited.status = SubscriptionStatus.LIMITED
+    limited.status = limited.customer_status = SubscriptionStatus.LIMITED
     active = [limited, _subscription(2, "https://b"), _subscription(3, "")]
     trial = AsyncMock(return_value=MagicMock(is_trial_available=False, plan=None))
 

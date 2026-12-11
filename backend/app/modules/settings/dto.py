@@ -14,7 +14,14 @@ from app.core.constants import (
     GRACE_DEFAULT_DURATION_DAYS,
 )
 from app.core.dto import BaseDto, TimestampMixin
-from app.core.enums import AccessMode, CaptchaProvider, OAuthProvider, SmtpSecurity, UpperStrEnum
+from app.core.enums import (
+    AccessMode,
+    CaptchaMode,
+    CaptchaProvider,
+    OAuthProvider,
+    SmtpSecurity,
+    UpperStrEnum,
+)
 from app.core.utils.time import time_zone
 
 
@@ -472,6 +479,7 @@ class CabinetAuthSettingsDto(BaseDto, TimestampMixin):
     email_required: bool = False
     captcha_enabled: bool = False
     captcha_provider: CaptchaProvider = CaptchaProvider.TURNSTILE
+    captcha_mode: CaptchaMode = CaptchaMode.ALWAYS
     captcha_site_key: Optional[str] = None
     captcha_secret_key: Optional[SecretStr] = None
     review_login: Optional[str] = None
@@ -533,6 +541,7 @@ class UpdateCabinetAuthSettingsDto:
     email_required: Optional[bool] = None
     captcha_enabled: Optional[bool] = None
     captcha_provider: Optional[CaptchaProvider] = None
+    captcha_mode: Optional[CaptchaMode] = None
     captcha_site_key: Optional[str] = None
     captcha_secret_key: Optional[str] = None
 

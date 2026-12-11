@@ -32,6 +32,8 @@ class RecurringTerms(BaseModel):
     duration_days: int
     # the payment method's markup the customer agreed to; later changes to it don't apply
     method_markup_percent: Decimal = ZERO_AMOUNT
+    # the gateway's minimum payment the customer agreed to; later changes to it don't apply
+    gateway_min_amount: Optional[Decimal] = None
     lead_minutes: int
     retry_minutes: int
     retry_offsets_hours: tuple[int, ...]
@@ -195,7 +197,10 @@ class RecurringPaymentAdminRowDto:
     overdue: bool
     retry_count: int
     first_failure_at: Optional[datetime]
+    # the consent's limit; None without a valid consent
     amount_limit: Optional[Decimal]
+    source_base_price: Optional[Decimal]
+    method_markup_percent: Optional[Decimal]
     currency: Optional[Currency]
     duration_days: Optional[int]
     expire_at: datetime

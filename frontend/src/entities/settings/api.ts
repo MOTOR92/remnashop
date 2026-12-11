@@ -97,6 +97,7 @@ export function resetBulkEmailSettings(): Promise<EmailSettings> {
 export type CabinetAuthSettings = ApiSchema<"CabinetAuthSettingsResponse">;
 
 export type CaptchaProvider = ApiSchema<"CaptchaProvider">;
+export type CaptchaMode = ApiSchema<"CaptchaMode">;
 
 export type UpdateCabinetAuthSettingsPayload = ApiSchema<"UpdateCabinetAuthSettingsRequest">;
 

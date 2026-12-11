@@ -106,7 +106,6 @@ async def test_price_book_lists_derived_and_pinned_cells(
             rate=Decimal("95"),
             rounding_mode=RoundingMode.INTEGER,
             charm_ending=None,
-            min_amount=Decimal("10"),
         )
     )
     plan, addon = await _seed_catalog(plan_repository, addon_repository)
@@ -156,7 +155,6 @@ async def test_update_currency_rate_keeps_the_anchor_at_one(
                 rate=Decimal("2"),
                 rounding_mode=RoundingMode.INTEGER,
                 charm_ending=None,
-                min_amount=Decimal("0"),
             ),
         )
     assert error.value.code is ErrorCode.ANCHOR_RATE_FIXED
@@ -181,7 +179,6 @@ async def test_update_currency_rate_moves_the_book(
             rate=Decimal("100"),
             rounding_mode=RoundingMode.INTEGER,
             charm_ending=None,
-            min_amount=Decimal("10"),
         ),
     )
     rub_row = next(r for r in book.rate_table if r.currency is Currency.RUB)
@@ -206,7 +203,6 @@ async def test_switch_anchor_keeps_derived_prices_stable(
             rate=Decimal("95"),
             rounding_mode=RoundingMode.INTEGER,
             charm_ending=None,
-            min_amount=Decimal("10"),
         )
     )
     plan, _ = await _seed_catalog(plan_repository, addon_repository)
@@ -250,7 +246,6 @@ async def test_switch_anchor_turns_a_pin_in_the_new_anchor_into_the_base_price(
             rate=Decimal("95"),
             rounding_mode=RoundingMode.INTEGER,
             charm_ending=None,
-            min_amount=Decimal("10"),
         )
     )
     plan, addon = await _seed_catalog(plan_repository, addon_repository)
@@ -310,7 +305,6 @@ async def test_switch_anchor_rescales_transaction_anchor_amounts(
             rate=Decimal("90"),
             rounding_mode=RoundingMode.INTEGER,
             charm_ending=None,
-            min_amount=Decimal("10"),
         )
     )
     buyer = await user_repository.create(CreateUserDto(name="buyer", telegram_id=950_001))
@@ -375,7 +369,6 @@ async def test_switch_anchor_rescales_loyalty_thresholds(
             rate=Decimal("90"),
             rounding_mode=RoundingMode.INTEGER,
             charm_ending=None,
-            min_amount=Decimal("10"),
         )
     )
     loyalty = LoyaltyRepository(session)
@@ -416,7 +409,6 @@ async def test_preview_pricing_change_writes_nothing(
             rate=Decimal("95"),
             rounding_mode=RoundingMode.INTEGER,
             charm_ending=None,
-            min_amount=Decimal("10"),
         )
     )
     plan, addon = await _seed_catalog(plan_repository, addon_repository)
@@ -439,7 +431,6 @@ async def test_preview_pricing_change_writes_nothing(
                 rate=Decimal("100"),
                 rounding_mode=RoundingMode.INTEGER,
                 charm_ending=None,
-                min_amount=Decimal("10"),
             )
         ),
     )
@@ -797,7 +788,6 @@ async def test_preview_shows_what_applying_the_change_does(
             rate=Decimal("95"),
             rounding_mode=RoundingMode.INTEGER,
             charm_ending=None,
-            min_amount=Decimal("10"),
         )
     )
     plan, addon = await _seed_catalog(plan_repository, addon_repository)
@@ -861,7 +851,6 @@ async def test_anchor_preview_shows_the_values_the_switch_rescales(
             rate=Decimal("90"),
             rounding_mode=RoundingMode.INTEGER,
             charm_ending=None,
-            min_amount=Decimal("10"),
         )
     )
     loyalty = LoyaltyRepository(session)

@@ -1,6 +1,6 @@
 import type { ParseKeys } from "i18next";
 import { BookOpen, SlidersHorizontal } from "lucide-react";
-import { useEffect, useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import {
@@ -24,6 +24,7 @@ import {
 import { usePermissions } from "@entities/user/use-current-user";
 import { getErrorMessage } from "@shared/api/http";
 import { allValues } from "@shared/lib/all-values";
+import { currencySymbol } from "@shared/lib/format";
 import { isHttpsUrl } from "@shared/lib/external-links";
 import { toast } from "@shared/lib/toast";
 import { Button } from "@shared/ui/Button";
@@ -41,7 +42,7 @@ import { SelectDropdown } from "@shared/ui/SelectDropdown";
 import { ChannelTiles } from "./ChannelTiles";
 import { GATEWAY_DOCS_URLS } from "./docs-links";
 import { GATEWAY_LOGOS, METHOD_LOGOS } from "./logos";
-import { inputModeFor, sanitizeFieldValue } from "./field-input";
+import { inputModeFor, isAmountValid, sanitizeFieldValue } from "./field-input";
 import { MarkupFields, parseMarkup, type MarkupKey } from "./MarkupFields";
 import { OrderedChoicesField } from "./OrderedChoicesField";
 import { PaygateGuideDialog } from "./PaygateGuideDialog";
@@ -137,8 +138,19 @@ export function GatewaySettingsCard({
   );
   // choices and values in catalog order, so a choice sits where its model declares it
   const ungroupedFields = fields.filter(
-    (field) => field.kind !== "boolean" && field.group === null && field.hidden_when === null,
+    (field) =>
+      field.kind !== "boolean" && field.kind !== "amount" && field.group === null && field.hidden_when === null,
   );
+  // amounts in the gateway's currency: with the typed-in fields, after the currency one
+  const amountFields = fields.filter((field) => field.kind === "amount");
+  // a currency changed in this form isn't saved yet: its rules are only known to the server
+  const currencyEdited = values.currency !== undefined && values.currency !== stored("currency");
+  const amountLowest = (field: GatewayFieldSpec) =>
+    currencyEdited ? null : Number(gateway.defaults[field.key] ?? 0);
+  const isAmountShownValid = (field: GatewayFieldSpec) => {
+    const value = current(field.key);
+    return value === "" || isAmountValid(value, amountLowest(field));
+  };
   // conditional fields go under their own divider, named after the field they depend on
   const dependentFields = valueFields.filter(
     (field) => field.group === null && field.hidden_when !== null && isShown(field),
@@ -147,6 +159,10 @@ export function GatewaySettingsCard({
   // the address the shop calls sits above the one the provider calls back
   const addressFields = ungroupedFields.filter((field) => field.kind === "url");
   const otherUngroupedFields = ungroupedFields.filter((field) => field.kind !== "url");
+  // the minimum goes right under the last typed-in field, before the pickers
+  const lastTextFieldIndex = otherUngroupedFields.findLastIndex(
+    (field) => field.kind !== "choice" && field.kind !== "ordered_choices",
+  );
   const isGroupOn = (key: string) => current(key) === "true";
   // a group: its switch, then the fields it shows while on
   const groups = fields
@@ -206,8 +222,11 @@ export function GatewaySettingsCard({
       })
     : gatewayMarkups.map((markup) => [markup.method ?? "ALL", "0"]);
   const markupInvalid = markupOn && markupEntries.some(([, value]) => parseMarkup(value) === null);
+  const amountInvalid = amountFields.some((field) => !isAmountShownValid(field));
   const dirty =
-    (settingsDirty || channelsDirty || recommendedDirty || changedMarkups.length > 0) && !markupInvalid;
+    (settingsDirty || channelsDirty || recommendedDirty || changedMarkups.length > 0) &&
+    !markupInvalid &&
+    !amountInvalid;
   const permissions = usePermissions();
   const canSetMarkups = permissions.includes("GATEWAYS_MARKUPS_SET");
   const canRecommend =
@@ -492,7 +511,8 @@ export function GatewaySettingsCard({
     if (field.key === "api_url" && API_URL_HINT_GATEWAYS.has(gateway.type)) {
       return t(`settings.gateways.apiUrlHints.${gateway.type}` as ParseKeys);
     }
-    return undefined;
+    const hintKey = `settings.gateways.fieldHints.${field.key}`;
+    return i18n.exists(hintKey) ? t(hintKey as ParseKeys) : undefined;
   };
 
   const renderValueField = (field: GatewayFieldSpec) => {
@@ -505,6 +525,18 @@ export function GatewaySettingsCard({
         ? isGroupOn(field.group) && (!gateway.flags[field.group] || !gateway.is_configured)
         : (field.required || field.required_unless !== null) && !gateway.is_configured);
     const suffixKey = `settings.gateways.suffixes.${field.key}`;
+    const suffix =
+      field.kind === "amount"
+        ? currencySymbol(gateway.currency)
+        : i18n.exists(suffixKey)
+          ? t(suffixKey as ParseKeys)
+          : undefined;
+    const rawDefault = gateway.defaults[field.key];
+    // an amount reads with the locale's decimal separator: "0,1 $" in Russian
+    const fallback =
+      field.kind === "amount" && rawDefault !== undefined
+        ? Number(rawDefault).toLocaleString(i18n.language)
+        : rawDefault;
     const inputProps = {
       id: `gateway-${gateway.type}-${field.key}`,
       inputMode: inputModeFor(field),
@@ -516,7 +548,12 @@ export function GatewaySettingsCard({
           [field.key]: sanitizeFieldValue(field, event.target.value),
         })),
       // only a secret keeps what is stored when left blank; it is never shown
-      placeholder: field.kind === "secret" ? t("settings.gateways.placeholder") : undefined,
+      placeholder:
+        field.kind === "secret"
+          ? t("settings.gateways.placeholder")
+          : fallback !== undefined
+            ? t("settings.gateways.defaultValue", { value: suffix ? `${fallback} ${suffix}` : fallback })
+            : undefined,
       disabled: !canUpdate,
     };
     return (
@@ -526,6 +563,16 @@ export function GatewaySettingsCard({
         htmlFor={inputProps.id}
         required={mustFill}
         info={fieldHint(field)}
+        error={
+          field.kind === "amount" && !isAmountShownValid(field)
+            ? t(
+                Number.isInteger(Number(rawDefault)) && !currencyEdited
+                  ? "settings.gateways.amountInvalidWhole"
+                  : "settings.gateways.amountInvalid",
+                { min: (currencyEdited ? 0.1 : Number(rawDefault)).toLocaleString(i18n.language) },
+              )
+            : undefined
+        }
       >
         {field.kind === "secret" ? (
           // "off" is ignored on password fields: the browser would offer the admin's saved password
@@ -534,7 +581,7 @@ export function GatewaySettingsCard({
           <Input
             {...inputProps}
             autoComplete="off"
-            suffix={i18n.exists(suffixKey) ? t(suffixKey as ParseKeys) : undefined}
+            suffix={suffix}
           />
         )}
       </Field>
@@ -629,13 +676,17 @@ export function GatewaySettingsCard({
               <CopyInput id={`gateway-${gateway.type}-webhook`} value={webhookUrl} />
             </Field>
           )}
-          {otherUngroupedFields.map((field) =>
-            field.kind === "choice"
-              ? renderChoiceField(field)
-              : field.kind === "ordered_choices"
-                ? renderOrderedField(field)
-                : renderValueField(field),
-          )}
+          {otherUngroupedFields.map((field, index) => (
+            <Fragment key={field.key}>
+              {field.kind === "choice"
+                ? renderChoiceField(field)
+                : field.kind === "ordered_choices"
+                  ? renderOrderedField(field)
+                  : renderValueField(field)}
+              {index === lastTextFieldIndex && amountFields.map(renderValueField)}
+            </Fragment>
+          ))}
+          {lastTextFieldIndex === -1 && amountFields.map(renderValueField)}
           {dependsOn !== undefined && (
             <LabeledDivider>{t(`settings.gateways.dependentGroups.${dependsOn}` as ParseKeys)}</LabeledDivider>
           )}

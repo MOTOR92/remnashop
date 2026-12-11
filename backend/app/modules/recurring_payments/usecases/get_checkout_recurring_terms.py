@@ -74,6 +74,9 @@ class GetCheckoutRecurringTermsUseCase(
             method_markup_percent=await self._pricer.method_markup(
                 data.gateway_type, data.payment_method
             ),
+            gateway_min_amount=await self._pricer.gateway_min_amount(
+                data.gateway_type, data.currency
+            ),
         )
         if plan.is_trial or data.duration_days <= 0 or quote.final_price <= 0:
             return None
@@ -91,4 +94,5 @@ class GetCheckoutRecurringTermsUseCase(
             locale=data.legal_locale or user.language,
             channel=data.channel,
             method_markup_percent=quote.method_markup_percent,
+            gateway_min_amount=quote.gateway_min_amount,
         )

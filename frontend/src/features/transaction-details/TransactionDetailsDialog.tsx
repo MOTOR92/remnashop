@@ -252,6 +252,11 @@ function TransactionDetailsDialogBody({
                       {t("transactions.details.methodMarkup", { percent: Number(order.method_markup_percent) })}
                     </span>
                   )}
+                  {Number(order.min_amount_raise) > 0 && (
+                    <span className="block">
+                      {t("transactions.details.minAmountRaise", { amount: money(order.min_amount_raise) })}
+                    </span>
+                  )}
                   {hasDiscount(order) || hasCredit
                     ? [
                         hasCredit && t("transactions.details.changeCredit", { amount: money(order.change_credit) }),
@@ -267,6 +272,7 @@ function TransactionDetailsDialogBody({
                         .join(" + ")
                     : order.markup_percent === 0 &&
                       Number(order.method_markup_percent) === 0 &&
+                      Number(order.min_amount_raise) === 0 &&
                       t("transactions.details.noDiscount")}
                 </>
               }

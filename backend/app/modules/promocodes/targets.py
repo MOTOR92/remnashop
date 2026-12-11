@@ -67,7 +67,8 @@ class PromocodeTargets:
 
     async def takes_reward(self, promo: PromocodeDto, subscription: SubscriptionDto) -> bool:
         needs_usage = (
-            not subscription.is_trial and subscription.status is not SubscriptionStatus.ACTIVE
+            not subscription.is_trial
+            and subscription.customer_status is not SubscriptionStatus.ACTIVE
         )
         return reward_takes_effect(
             subscription,

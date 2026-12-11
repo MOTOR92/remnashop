@@ -19,6 +19,7 @@ _SAMPLE: dict[GatewayFieldKind, str] = {
     GatewayFieldKind.NUMBER: "42",
     GatewayFieldKind.BOOLEAN: "true",
     GatewayFieldKind.URL: "https://relay.example",
+    GatewayFieldKind.AMOUNT: "100",
 }
 
 

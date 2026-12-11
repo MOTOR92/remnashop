@@ -14,7 +14,6 @@ async def test_currency_rate_roundtrip(session: AsyncSession) -> None:
             rate=Decimal("95.0"),
             rounding_mode=RoundingMode.INTEGER,
             charm_ending=None,
-            min_amount=Decimal("10"),
         )
     )
     await session.flush()

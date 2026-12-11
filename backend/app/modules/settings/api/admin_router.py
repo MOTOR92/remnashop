@@ -322,6 +322,7 @@ async def update_cabinet_auth_settings(
             email_required=payload.email_required,
             captcha_enabled=payload.captcha_enabled,
             captcha_provider=payload.captcha_provider,
+            captcha_mode=payload.captcha_mode,
             captcha_site_key=payload.captcha_site_key,
             captcha_secret_key=payload.captcha_secret_key,
         ),

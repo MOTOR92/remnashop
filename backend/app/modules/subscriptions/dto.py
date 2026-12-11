@@ -2,7 +2,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
 from enum import StrEnum, auto
-from typing import Any, Literal, Optional
+from typing import Any, Final, Literal, Optional
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -23,9 +23,15 @@ from app.core.enums import (
     SubscriptionStatus,
     UpperStrEnum,
 )
+from app.core.utils.time import datetime_now
 from app.modules.plans import PlanDto
 from app.modules.subscriptions.events import PanelSyncDirection, StatusSyncSource
 from app.modules.subscriptions.unlimited import is_unlimited_expiry
+
+# what a row the panel expired may still say when the expiry webhook was lost
+LIVE_STATUSES: Final[frozenset[SubscriptionStatus]] = frozenset(
+    {SubscriptionStatus.ACTIVE, SubscriptionStatus.LIMITED}
+)
 
 
 class SubscriptionSort(StrEnum):
@@ -235,8 +241,18 @@ class SubscriptionDto(BaseDto, TimestampMixin):
 
     @property
     def customer_status(self) -> SubscriptionStatus:
+        """The status as the customer sees it: what the bot and the cabinet show, and checks
+        made on their behalf (connect button, rewards, promocodes, notifications). `status` is
+        the row as last synced from the panel, for panel sync, lifecycle transitions, locks and
+        admin views. A date computed from the term uses `expire_at` (`max(expire_at, now)`),
+        whatever the status."""
         # to the customer it is an expired subscription to renew, not an admin's switch-off
-        return SubscriptionStatus.EXPIRED if self.disabled_by_expiry else self.status
+        if self.disabled_by_expiry:
+            return SubscriptionStatus.EXPIRED
+        # a lost expiry webhook leaves the row live past its date
+        if self.status in LIVE_STATUSES and self.expire_at <= datetime_now():
+            return SubscriptionStatus.EXPIRED
+        return self.status
 
 
 @dataclass(frozen=True, kw_only=True)

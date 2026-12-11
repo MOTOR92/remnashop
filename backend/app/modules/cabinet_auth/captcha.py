@@ -2,8 +2,10 @@ from typing import Any, Final, Optional
 
 import httpx
 from loguru import logger
+from redis.asyncio import Redis
 
-from app.core.enums import CaptchaProvider
+from app.core.constants import REDIS_KEY_PREFIX, TIME_1H
+from app.core.enums import CaptchaMode, CaptchaProvider
 from app.core.error_codes import ErrorCode
 from app.core.exceptions import PermissionDeniedError
 from app.modules.settings import CabinetAuthSettingsDto
@@ -14,6 +16,18 @@ _VERIFY_URLS: Final[dict[CaptchaProvider, str]] = {
     CaptchaProvider.HCAPTCHA: "https://api.hcaptcha.com/siteverify",
 }
 _TIMEOUT_S: Final[float] = 5.0
+_SURGE_KEY: Final[str] = f"{REDIS_KEY_PREFIX}cabinet:captcha_surge"
+
+
+async def keep_surge_captcha_on(redis: Redis) -> None:
+    # renewed every minute the surge lasts, off an hour after it ends
+    await redis.set(_SURGE_KEY, 1, ex=TIME_1H)
+
+
+async def captcha_required(cabinet: CabinetAuthSettingsDto, redis: Redis) -> bool:
+    if not cabinet.captcha_enabled or not cabinet.is_captcha_configured:
+        return False
+    return cabinet.captcha_mode == CaptchaMode.ALWAYS or bool(await redis.exists(_SURGE_KEY))
 
 
 async def _siteverify(url: str, form: dict[str, str]) -> Any:
@@ -33,11 +47,12 @@ def _passed(reply: Any, hostname: Optional[str]) -> bool:
 
 async def verify_captcha(
     cabinet: CabinetAuthSettingsDto,
+    redis: Redis,
     token: Optional[str],
     client_ip: Optional[str],
     hostname: Optional[str],
 ) -> None:
-    if not cabinet.captcha_enabled or cabinet.captcha_secret_key is None:
+    if not await captcha_required(cabinet, redis) or cabinet.captcha_secret_key is None:
         return
     if token:
         form = {"secret": cabinet.captcha_secret_key.get_secret_value(), "response": token}

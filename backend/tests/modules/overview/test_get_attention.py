@@ -59,6 +59,7 @@ from app.modules.transactions.repository import TransactionRepository
 from app.modules.transactions.stats_repository import TransactionStatsRepository
 from app.modules.users.dto import CreateUserDto, UserDto
 from app.modules.users.repository import UserRepository
+from app.modules.users.stats_repository import UserStatsRepository
 from tests.fakes.panel_squads import FixedPanelSquads
 from tests.modules.broadcasts.test_repository import save_dto
 from tests.modules.overview.test_get_nodes_overview import _node, _NodesStub, _sdk
@@ -92,6 +93,7 @@ def _use_case(
         TransactionStatsRepository(session),
         BackupRepository(session),
         SubscriptionStatsRepository(session),
+        UserStatsRepository(session),
         settings,
         BroadcastRepository(session),
         EventOutboxRepository(session),

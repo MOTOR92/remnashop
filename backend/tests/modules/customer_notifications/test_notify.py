@@ -1295,3 +1295,23 @@ async def test_traffic_threshold_is_dropped_once_the_subscription_is_not_active(
 
     assert await fx.feed_rows(user) == []
     assert fx.telegram.messages == []
+
+
+async def test_traffic_threshold_is_dropped_for_an_active_row_past_its_expiry(
+    fx: _Fixture,
+) -> None:
+    # the expiry webhook was lost: the row still says ACTIVE
+    user = await fx.create(name="tl", telegram_id=8404)
+    subscription_id = await _traffic_subscription(
+        fx, user, 880_404, expire_at=datetime_now() - timedelta(hours=1)
+    )
+
+    await fx.notify(
+        user,
+        "SubscriptionTrafficThresholdEvent",
+        subscription_id=subscription_id,
+        args={"percent": 95},
+    )
+
+    assert await fx.feed_rows(user) == []
+    assert fx.telegram.messages == []

@@ -21,12 +21,15 @@ export function AnimatedHeight({ children }: { children: ReactNode }) {
     if (!inner) return;
     let current: number | null = null;
     let changedAt = -Infinity;
+    let wasLoading = false;
     let unclipTimer: ReturnType<typeof setTimeout> | undefined;
     const observer = new ResizeObserver(([entry]) => {
       const height = entry.contentRect.height;
       if (height === current) return;
       const now = performance.now();
-      const isInstant = current === null || isSettling() || now - changedAt < STREAM_GAP_MS;
+      // the data replacing a spinner is the first layout, not a change to ease
+      const isInstant = current === null || wasLoading || isSettling() || now - changedAt < STREAM_GAP_MS;
+      wasLoading = inner.querySelector("[data-spinner]") !== null;
       const duration = isInstant ? 0 : DURATION_S;
       const outer = outerRef.current;
       // set before paint: React commits the new height a frame later

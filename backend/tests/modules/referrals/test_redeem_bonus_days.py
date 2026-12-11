@@ -694,6 +694,32 @@ async def test_redeem_refuses_days_a_spent_traffic_would_waste(
     assert await _bonus_days(user_repository, user.id) == 5
 
 
+async def test_redeem_refuses_days_a_spent_traffic_would_waste_on_an_active_row_past_expiry(
+    redeem: RedeemBonusDaysUseCase,
+    purchase_subscription_use_case: PurchaseSubscriptionUseCase,
+    plan_repository: PlanRepository,
+    user_repository: UserRepository,
+    subscription_repository: SubscriptionRepository,
+    remnawave_store: FakeUserStore,
+) -> None:
+    # the expiry webhook was lost: the row still says ACTIVE
+    plan = await _plan(plan_repository)
+    user = await _user_with_days(user_repository, 940_029, 5)
+    subscription = await _paid_subscription(purchase_subscription_use_case, plan, user)
+    await subscription_repository.session.execute(
+        update(Subscription)
+        .where(Subscription.id == subscription.id)
+        .values(expire_at=datetime_now() - timedelta(hours=1))
+    )
+    await _spend_the_traffic(remnawave_store, subscription, "NO_RESET")
+
+    with pytest.raises(ValidationError) as error:
+        await redeem(user, RedeemBonusDaysDto(subscription_id=subscription.id, days=5))
+
+    assert error.value.code is ErrorCode.BONUS_DAYS_TRAFFIC_SPENT
+    assert await _bonus_days(user_repository, user.id) == 5
+
+
 async def test_bonus_days_targets_keep_a_spent_subscription_whose_traffic_resets(
     redeem: RedeemBonusDaysUseCase,
     purchase_subscription_use_case: PurchaseSubscriptionUseCase,

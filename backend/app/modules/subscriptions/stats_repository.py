@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.constants import ZERO_AMOUNT
 from app.core.db.filters import expired_subscription, in_ids
 from app.core.db.models.subscription import Subscription
+from app.core.dto import RecentCountsDto
 from app.core.enums import Currency, SubscriptionStatus
 from app.modules.subscriptions.domain import OWNED_STATUSES
 from app.modules.subscriptions.dto import LiveSubscriptionDto, SubscriptionOverviewCountsDto
@@ -165,6 +166,19 @@ class SubscriptionStatsRepository:
         result = await self.session.execute(stmt)
         trial_users.update(result.scalars().all())
         return trial_users
+
+    async def count_trials_started(
+        self, baseline_from: datetime, recent_from: datetime
+    ) -> RecentCountsDto:
+        row = (
+            await self.session.execute(
+                select(
+                    func.count().filter(Subscription.created_at >= recent_from),
+                    func.count().filter(Subscription.created_at < recent_from),
+                ).where(Subscription.is_trial.is_(True), Subscription.created_at >= baseline_from)
+            )
+        ).one()
+        return RecentCountsDto(recent=row[0], baseline=row[1])
 
     async def list_trials_started(
         self, start: datetime, end: datetime

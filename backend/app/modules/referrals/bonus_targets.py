@@ -57,7 +57,7 @@ class BonusDaysTargets:
                 "The subscription's plan doesn't accept bonus days",
                 code=ErrorCode.BONUS_DAYS_PLAN_NOT_ALLOWED,
             )
-        if target.status is SubscriptionStatus.ACTIVE:
+        if target.customer_status is SubscriptionStatus.ACTIVE:
             return
         # days on an EXPIRED or LIMITED one are wasted if its traffic never comes back
         used = await self._usage.used_traffic(target)

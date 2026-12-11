@@ -1,19 +1,27 @@
 from typing import Optional
 
+from redis.asyncio import Redis
+
 from app.core.config import AppConfig
 from app.core.db.uow import UnitOfWork
 from app.core.enums import OAuthProvider
+from app.modules.cabinet_auth.captcha import captcha_required
 from app.modules.cabinet_auth.dto import CabinetMethodsDto, CaptchaWidgetDto
 from app.modules.settings import SettingsRepository, bot_username
 
 
 class GetCabinetMethodsUseCase:
     def __init__(
-        self, settings_repository: SettingsRepository, config: AppConfig, uow: UnitOfWork
+        self,
+        settings_repository: SettingsRepository,
+        config: AppConfig,
+        uow: UnitOfWork,
+        redis: Redis,
     ) -> None:
         self._settings_repository = settings_repository
         self._config = config
         self._uow = uow
+        self._redis = redis
 
     async def execute(self) -> CabinetMethodsDto:
         async with self._uow:
@@ -49,7 +57,8 @@ class GetCabinetMethodsUseCase:
                 CaptchaWidgetDto(
                     provider=cabinet.captcha_provider, site_key=cabinet.captcha_site_key
                 )
-                if cabinet.captcha_enabled and cabinet.captcha_site_key is not None
+                if await captcha_required(cabinet, self._redis)
+                and cabinet.captcha_site_key is not None
                 else None
             ),
             bot_username=username,

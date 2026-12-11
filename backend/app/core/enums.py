@@ -225,6 +225,12 @@ class CaptchaProvider(UpperStrEnum):
     HCAPTCHA = auto()
 
 
+class CaptchaMode(UpperStrEnum):
+    ALWAYS = auto()
+    # only while signups or trials surge across the bot and the cabinet
+    SURGE = auto()
+
+
 class SmtpSecurity(UpperStrEnum):
     STARTTLS = auto()
     TLS = auto()

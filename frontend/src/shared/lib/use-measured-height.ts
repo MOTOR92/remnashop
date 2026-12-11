@@ -8,8 +8,16 @@ export function useMeasuredHeight(): [RefObject<HTMLDivElement | null>, number |
   useEffect(() => {
     const element = ref.current;
     if (!element) return;
+    let shown: number | null = null;
     // border box: the measured element's own padding is part of the height to animate to
-    const observer = new ResizeObserver(([entry]) => setHeight(entry.borderBoxSize[0].blockSize));
+    const observer = new ResizeObserver(([entry]) => {
+      const measured = Math.round(entry.borderBoxSize[0].blockSize);
+      if (measured === shown) return;
+      // a tab swap passes through its spinner: hold the height until the data lands, or it bounces and comes back
+      if (shown !== null && element.querySelector("[data-spinner]")) return;
+      shown = measured;
+      setHeight(measured);
+    });
     observer.observe(element);
     return () => observer.disconnect();
   }, []);

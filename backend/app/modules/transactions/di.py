@@ -4,6 +4,7 @@ from typing import cast
 import httpx
 from dishka import Provider, Scope, alias, provide, provide_all
 
+from app.modules.gateways import GatewayCurrencies
 from app.modules.plans import AnchorAmountRescaler
 from app.modules.subscriptions import (
     OpenOrderCounter,
@@ -15,6 +16,7 @@ from app.modules.transactions.checkout_pricing import CheckoutPricer
 from app.modules.transactions.dispatch import ConfirmStarsPaymentDispatch
 from app.modules.transactions.gateways.base import HTTP_TIMEOUT_S, PaymentHttpClient
 from app.modules.transactions.gateways.factory import PaymentGatewayFactory
+from app.modules.transactions.gateways.registry import RegistryGatewayCurrencies
 from app.modules.transactions.repository import TransactionRepository
 from app.modules.transactions.stats_repository import TransactionStatsRepository
 from app.modules.transactions.tasks import confirm_stars_payment_task
@@ -94,6 +96,9 @@ class TransactionsProvider(Provider):
         RefundTransactionUseCase,
     )
     payment_gateway_factory = provide(PaymentGatewayFactory, scope=Scope.APP)
+    gateway_currencies = provide(
+        RegistryGatewayCurrencies, scope=Scope.APP, provides=GatewayCurrencies
+    )
 
     @provide(scope=Scope.APP)
     async def payment_http_client(self) -> AsyncIterator[PaymentHttpClient]:

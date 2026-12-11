@@ -10,7 +10,7 @@ from app.core.enums import Currency, PaymentGatewayType, PaymentMethodKind, Plan
 from app.core.error_codes import ErrorCode
 from app.core.exceptions import NotFoundError
 from app.core.utils.time import datetime_now
-from app.modules.gateways import GatewayRepository, markup_method
+from app.modules.gateways import GatewayRepository, gateway_min_amount, markup_method
 from app.modules.plans import PlanDto, PlanRepository
 from app.modules.pricing import PricingRepository
 from app.modules.settings import SettingsRepository
@@ -21,8 +21,9 @@ from app.modules.subscriptions import (
     get_owned_target,
 )
 from app.modules.transactions.dto import PriceQuote
+from app.modules.transactions.gateways.registry import gateway_currency
 from app.modules.transactions.ports import PromocodeLiveness
-from app.modules.transactions.pricing import quote_price
+from app.modules.transactions.pricing import min_amount_on_step, quote_price
 from app.modules.transactions.repository import TransactionRepository
 from app.modules.users import UserDto, UserRepository
 
@@ -142,6 +143,7 @@ class CheckoutPricer:
         *,
         change_credit: Decimal = ZERO_AMOUNT,
         method_markup_percent: Decimal = ZERO_AMOUNT,
+        gateway_min_amount: Optional[Decimal] = None,
     ) -> PriceQuote:
         async with self._uow:
             rates = await self._pricing_repository.get_rate_table()
@@ -159,6 +161,7 @@ class CheckoutPricer:
                 rates,
                 change_credit=change_credit,
                 method_markup_percent=method_markup_percent,
+                gateway_min_amount=gateway_min_amount,
                 plan_discount_uses=uses,
             )
 
@@ -171,3 +174,17 @@ class CheckoutPricer:
             return await self._gateway_repository.find_markup_percent(
                 gateway_type, markup_method(gateway_type, method)
             )
+
+    async def gateway_min_amount(
+        self, gateway_type: Optional[PaymentGatewayType], currency: Currency
+    ) -> Optional[Decimal]:
+        if gateway_type is None:
+            return None
+        async with self._uow:
+            settings = await self._gateway_repository.get_raw_settings(gateway_type)
+            # stored in the gateway's own currency, meaningless in any other
+            if gateway_currency(gateway_type, settings) is not currency:
+                return None
+            rate = (await self._pricing_repository.get_rate_table()).for_currency(currency)
+        # as the quote charges it: a consent's limit below it would refuse the renewal
+        return min_amount_on_step(gateway_min_amount(settings, currency), rate)

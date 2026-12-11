@@ -1261,7 +1261,6 @@ async def test_change_converts_proration_credit_across_currencies(
             rate=Decimal("100"),
             rounding_mode=RoundingMode.INTEGER,
             charm_ending=None,
-            min_amount=Decimal("10"),
         )
     )
     buyer = await _create_buyer(user_repository, 427)
@@ -3412,7 +3411,6 @@ async def test_a_renewal_in_another_currency_keeps_its_own_currency(
             rate=Decimal("100"),
             rounding_mode=RoundingMode.INTEGER,
             charm_ending=None,
-            min_amount=Decimal("10"),
         )
     )
     buyer = await _create_buyer(user_repository, 433)

@@ -15,7 +15,7 @@ from app.core.constants import (
     PANEL_TAG_PATTERN,
 )
 from app.core.dto import ResponseModel
-from app.core.enums import AccessMode, CaptchaProvider, SmtpSecurity
+from app.core.enums import AccessMode, CaptchaMode, CaptchaProvider, SmtpSecurity
 
 _COMMAND_PATTERN: Final[re.Pattern[str]] = re.compile(r"^[a-z0-9_]{1,32}$")
 # a Telegram username as typed: "name", "@name", "t.me/name" or "https://t.me/name";
@@ -372,6 +372,7 @@ class CabinetAuthSettingsResponse(ResponseModel):
     email_required: bool
     captcha_enabled: bool
     captcha_provider: CaptchaProvider
+    captcha_mode: CaptchaMode
     captcha_site_key: Optional[str]
     is_captcha_configured: bool
 
@@ -388,6 +389,7 @@ class UpdateCabinetAuthSettingsRequest(BaseModel):
     email_required: Optional[bool] = None
     captcha_enabled: Optional[bool] = None
     captcha_provider: Optional[CaptchaProvider] = None
+    captcha_mode: Optional[CaptchaMode] = None
     captcha_site_key: Optional[str] = Field(default=None, min_length=1, max_length=255)
     captcha_secret_key: Optional[str] = Field(default=None, min_length=1, max_length=255)
 

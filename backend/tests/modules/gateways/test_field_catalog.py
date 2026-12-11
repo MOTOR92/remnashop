@@ -26,7 +26,10 @@ def test_all_gateway_types_have_a_catalog_entry() -> None:
 
 def test_telegram_stars_has_only_an_optional_flag_and_is_always_configured() -> None:
     fields = GATEWAY_FIELD_CATALOG[PaymentGatewayType.TELEGRAM_STARS]
-    assert [(f.key, f.required) for f in fields] == [("require_paid_purchase", False)]
+    assert [(f.key, f.required) for f in fields] == [
+        ("min_amount", False),
+        ("require_paid_purchase", False),
+    ]
     assert is_gateway_configured(PaymentGatewayType.TELEGRAM_STARS, {})
 
 
@@ -93,7 +96,7 @@ def test_validate_gateway_field_values_ignores_an_absent_currency() -> None:
 
 def test_paypalych_signs_with_the_api_token_only() -> None:
     keys = {spec.key for spec in GATEWAY_FIELD_CATALOG[PaymentGatewayType.PAYPALYCH]}
-    assert keys == {"api_token", "shop_id", "currency"}
+    assert keys == {"api_token", "shop_id", "currency", "min_amount"}
 
 
 def test_customer_email_and_ip_are_not_gateway_settings() -> None:

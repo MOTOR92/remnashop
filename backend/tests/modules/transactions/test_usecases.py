@@ -981,6 +981,8 @@ async def test_checkout_rejects_an_unimplemented_gateway(
     # every PaymentGatewayType has an adapter, so one is removed to get a
     # miss; the checkout guard reads the real registry, not the fake factory
     monkeypatch.delitem(GATEWAY_REGISTRY, PaymentGatewayType.YOOKASSA)
+    # the quote reads the adapter's currency for the minimum before the guard runs
+    monkeypatch.setattr(CheckoutPricer, "gateway_min_amount", AsyncMock(return_value=None))
     with pytest.raises(ValidationError):
         await create_checkout_use_case(
             actor,

@@ -149,7 +149,6 @@ async def test_rate_change_moves_catalog_but_not_existing_order(
             rate=Decimal("90"),
             rounding_mode=RoundingMode.INTEGER,
             charm_ending=None,
-            min_amount=Decimal("10"),
         )
     )
 
@@ -218,7 +217,6 @@ async def test_rate_change_moves_catalog_but_not_existing_order(
             rate=Decimal("100"),
             rounding_mode=RoundingMode.INTEGER,
             charm_ending=None,
-            min_amount=Decimal("10"),
         ),
     )
 
@@ -247,7 +245,6 @@ async def test_switch_anchor_leaves_catalog_stable(
             rate=Decimal("95"),
             rounding_mode=RoundingMode.INTEGER,
             charm_ending=None,
-            min_amount=Decimal("10"),
         )
     )
     plan = await _create_active_plan(plan_repository, "integration-anchor-plan")

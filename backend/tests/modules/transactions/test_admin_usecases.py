@@ -292,7 +292,6 @@ async def test_summary_does_not_float_after_rate_change(
                 rate=Decimal("120"),
                 rounding_mode=RoundingMode.INTEGER,
                 charm_ending=None,
-                min_amount=Decimal("10"),
             )
         )
 

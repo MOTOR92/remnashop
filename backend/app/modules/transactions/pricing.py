@@ -1,8 +1,8 @@
-from decimal import Decimal
+from decimal import ROUND_CEILING, Decimal
 from typing import Optional
 
-from app.core.constants import ZERO_AMOUNT
-from app.core.enums import Currency, DiscountSource
+from app.core.constants import ONE_CENT, ZERO_AMOUNT
+from app.core.enums import Currency, DiscountSource, RoundingMode
 from app.core.error_codes import ErrorCode
 from app.core.exceptions import ValidationError
 from app.core.utils.time import datetime_now
@@ -53,6 +53,14 @@ def _after_credit(base_price: Decimal, credit: Decimal, rate: CurrencyRateDto) -
     return round_amount(rest, rate, charm=False) if rest > 0 else ZERO_AMOUNT
 
 
+def min_amount_on_step(min_amount: Decimal, rate: CurrencyRateDto) -> Decimal:
+    # up, never down: a minimum rounded down is a charge the gateway refuses
+    return min_amount.quantize(
+        Decimal(1) if rate.rounding_mode is RoundingMode.INTEGER else ONE_CENT,
+        rounding=ROUND_CEILING,
+    )
+
+
 def quote_price(
     plan: PlanDto,
     duration_days: int,
@@ -62,6 +70,7 @@ def quote_price(
     *,
     change_credit: Decimal = ZERO_AMOUNT,
     method_markup_percent: Decimal = ZERO_AMOUNT,
+    gateway_min_amount: Optional[Decimal] = None,
     plan_discount_uses: int = 0,
 ) -> PriceQuote:
     rate = rates.for_currency(currency)
@@ -82,8 +91,16 @@ def quote_price(
     plan_price = apply_discounts(payable, rate, plan_discount_percent, discount_percent)
     # the payment method's fee comes last: it's what the gateway takes, not part of the plan's price
     method_markup_percent = method_markup_percent if plan_price else ZERO_AMOUNT
-    final_price = apply_markup(plan_price, rate, method_markup_percent)
-    method_base_price = apply_markup(base_price, rate, method_markup_percent)
+    with_markup = apply_markup(plan_price, rate, method_markup_percent)
+    marked_up_base = apply_markup(base_price, rate, method_markup_percent)
+    final_price, method_base_price = with_markup, marked_up_base
+    # the gateway refuses less than its minimum; the raise isn't part of the plan's price
+    if gateway_min_amount is not None:
+        gateway_min_amount = min_amount_on_step(gateway_min_amount, rate)
+        if plan_price > 0:
+            final_price = max(with_markup, gateway_min_amount)
+        if base_price > 0:
+            method_base_price = max(marked_up_base, gateway_min_amount)
 
     return PriceQuote(
         base_price=base_price,
@@ -99,8 +116,11 @@ def quote_price(
         markup_percent=user.markup_percent if base_price else 0,
         plan_price=plan_price,
         method_base_price=method_base_price,
-        method_change_credit=method_base_price - apply_markup(payable, rate, method_markup_percent)
+        # from the unraised price: the minimum mustn't inflate the credit
+        method_change_credit=marked_up_base - apply_markup(payable, rate, method_markup_percent)
         if method_markup_percent
         else change_credit,
         method_markup_percent=method_markup_percent,
+        min_amount_raise=final_price - with_markup,
+        gateway_min_amount=gateway_min_amount,
     )

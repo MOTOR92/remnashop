@@ -53,6 +53,7 @@ from app.telegram.routers.purchase.handlers import (
     RECURRING_ACCEPTED_KEY,
     RECURRING_DECLINED_KEY,
     RECURRING_TERMS_KEY,
+    RENEW_TARGET_KEY,
     catalog_query,
     checkout_data,
     checkout_quoter,
@@ -318,6 +319,7 @@ async def method_getter(
                     price=_price(data["prices"], price_key(method)),
                     currency_symbol=Currency(method["currency"]).symbol,
                     markup=Decimal(method.get("markup_percent", "0")),
+                    min_amount=1 if method.get("min_amount") else 0,
                 ),
             }
             for method in data.get("methods", [])
@@ -512,12 +514,34 @@ async def link_choice_getter(
 @inject
 async def new_choice_getter(
     dialog_manager: DialogManager,
+    list_own_subscriptions: FromDishka[ListOwnSubscriptionsUseCase],
     i18n: FromDishka[TranslatorHub],
     **kwargs: Any,
 ) -> dict[str, Any]:
     runner = _runner(dialog_manager, i18n)
+    user: UserDto = dialog_manager.middleware_data[USER_KEY]
+    target = dialog_manager.dialog_data.get(RENEW_TARGET_KEY)
+    single = (
+        next((s for s in await list_own_subscriptions(user) if s.id == target["id"]), None)
+        if target
+        else None
+    )
+    if single is None:
+        return {
+            "window_text": render_window_text(runner, "msg-purchase-new-choice"),
+            "single": False,
+            "renew_text": "",
+            "confirm_text": label_with_icon(runner, "btn-purchase.confirm-new"),
+            "cancel_text": label_with_icon(runner, "btn-purchase.cancel-new"),
+        }
     return {
-        "window_text": render_window_text(runner, "msg-purchase-new-choice"),
-        "confirm_text": label_with_icon(runner, "btn-purchase.confirm-new"),
+        "window_text": render_window_text(
+            runner,
+            "msg-purchase-renew-choice",
+            plan_name=single.plan_snapshot.display_name(user.language),
+        ),
+        "single": True,
+        "renew_text": label_with_icon(runner, "btn-purchase.renew-instead"),
+        "confirm_text": label_with_icon(runner, "btn-purchase.buy-another"),
         "cancel_text": label_with_icon(runner, "btn-purchase.cancel-new"),
     }

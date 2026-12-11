@@ -23,12 +23,16 @@ export function DialogTabs<T extends string>({
   const wheelRef = useHorizontalWheelScroll<HTMLDivElement>();
   const stripRef = useRef<HTMLDivElement | null>(null);
 
-  // keep the active tab in view when the strip overflows; scrolls the strip only
+  // scrolls the strip only, and only as far as a clipped active tab needs: a visible one leaves it still
   useEffect(() => {
     const strip = stripRef.current;
     const active = strip?.querySelector<HTMLElement>('[aria-selected="true"]');
     if (!strip || !active) return;
-    strip.scrollTo({ left: active.offsetLeft - (strip.clientWidth - active.offsetWidth) / 2, behavior: "smooth" });
+    const start = active.offsetLeft;
+    const end = start + active.offsetWidth;
+    if (start < strip.scrollLeft) strip.scrollTo({ left: start, behavior: "smooth" });
+    else if (end > strip.scrollLeft + strip.clientWidth)
+      strip.scrollTo({ left: end - strip.clientWidth, behavior: "smooth" });
   }, [activeKey]);
 
   // same shape as TabBar: the pill stays put, the tabs scroll inside it

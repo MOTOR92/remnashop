@@ -1446,7 +1446,7 @@ def _order(user_id: int, *, promocode_id: Optional[int], final_price: str) -> Cr
         channel=PurchaseChannel.CABINET,
         user_id=user_id,
         plan_id=None,
-        plan_snapshot=make_plan_snapshot(),
+        plan_snapshot=make_plan_snapshot(price_paid=Decimal(final_price)),
         duration_days=30,
         currency=Currency.RUB,
         purchase_type=PurchaseType.NEW,
@@ -1538,7 +1538,7 @@ async def _plan_with_subscription(
             status=SubscriptionStatus.ACTIVE,
             traffic_limit=0,
             device_limit=0,
-            expire_at=datetime_now(),
+            expire_at=datetime_now() + timedelta(days=30),
             url="https://example.test/sub",
             plan_snapshot=make_plan_snapshot(plan_id=plan.id),
         )

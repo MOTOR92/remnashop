@@ -123,6 +123,34 @@ export function Modal({
     };
   }, [parentPanelRef]);
 
+  // Centering puts the panel on a half pixel whenever the room left around it is odd, and a tab's
+  // height animation drags it across fractions every frame. A scroll container inside (the tab strip)
+  // is composited as its own layer and snaps apart from its border: hold the panel on whole pixels.
+  useLayoutEffect(() => {
+    const panel = panelRef.current;
+    const overlay = panel?.parentElement;
+    if (!panel || !overlay) return;
+    // layout size, unlike getBoundingClientRect: the entrance scale doesn't count
+    let width = panel.offsetWidth;
+    let height = panel.offsetHeight;
+    const fraction = (room: number, size: number) => ((((room - size) / 2) % 1) + 1) % 1;
+    const snap = () => {
+      panel.style.left = `${-fraction(overlay.clientWidth, width)}px`;
+      panel.style.top = `${-fraction(overlay.clientHeight, height)}px`;
+    };
+    const observer = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        if (entry.target !== panel) continue;
+        width = entry.borderBoxSize[0].inlineSize;
+        height = entry.borderBoxSize[0].blockSize;
+      }
+      snap();
+    });
+    observer.observe(panel);
+    observer.observe(overlay);
+    return () => observer.disconnect();
+  }, []);
+
   useDialogFocus(panelRef, dismissable ? requestClose : null);
   useOutsidePanelDismiss(panelRef, dismissable ? requestClose : null);
 

@@ -33,6 +33,7 @@ from app.core.exceptions import ConflictError, NotFoundError
 from app.core.utils.time import datetime_now
 from app.modules.subscriptions.domain import OWNED_STATUSES, SubscriptionState
 from app.modules.subscriptions.dto import (
+    LIVE_STATUSES,
     AddOnEntitlementDto,
     CreateSubscriptionDto,
     PlanSnapshot,
@@ -42,7 +43,6 @@ from app.modules.subscriptions.dto import (
     UpdateSubscriptionDto,
     UpdateSubscriptionSquadsDto,
 )
-from app.modules.subscriptions.grace import LIVE_STATUSES
 from app.modules.subscriptions.paid import is_paid_subscription
 
 # pg_advisory_xact_lock namespace key, paired with a user_id (keys in

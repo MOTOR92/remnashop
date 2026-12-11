@@ -1,9 +1,10 @@
 import httpx
 import pytest
+from redis.asyncio import Redis
 
 from app.core.constants import API_V1
 from app.core.db.uow import UnitOfWork
-from app.core.enums import CaptchaProvider
+from app.core.enums import CaptchaMode, CaptchaProvider
 from app.core.error_codes import ErrorCode
 from app.modules.cabinet_auth import captcha
 from app.modules.settings.dto import UpdateCabinetAuthSettingsDto, UpdateEmailSettingsDto
@@ -94,3 +95,24 @@ def test_a_reply_passes_only_as_a_successful_object_from_the_cabinet(
     reply: object, hostname: str, passed: bool
 ) -> None:
     assert captcha._passed(reply, hostname) is passed
+
+
+async def test_surge_mode_asks_for_the_captcha_only_during_a_surge(
+    client: httpx.AsyncClient,
+    email_dispatch: RecordingDispatch,
+    settings_repository: SettingsRepository,
+    uow: UnitOfWork,
+    redis: Redis,
+) -> None:
+    async with uow:
+        await settings_repository.update_cabinet_auth_settings(
+            UpdateCabinetAuthSettingsDto(captcha_mode=CaptchaMode.SURGE)
+        )
+    quiet = await client.post(_CODE_URL, json={"email": "quiet@mail.ru"})
+    assert quiet.status_code == 204
+    assert len(email_dispatch.messages) == 1
+
+    await captcha.keep_surge_captcha_on(redis)
+    surge = await client.post(_CODE_URL, json={"email": "surge@mail.ru"})
+    assert surge.status_code == 403
+    assert surge.json()["code"] == ErrorCode.CAPTCHA_FAILED

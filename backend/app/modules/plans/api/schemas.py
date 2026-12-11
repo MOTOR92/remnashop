@@ -256,7 +256,6 @@ class CurrencyRateResponse(ResponseModel):
     rate: Decimal
     rounding_mode: RoundingMode
     charm_ending: Optional[int] = None
-    min_amount: Decimal
 
 
 class PricingSettingsResponse(ResponseModel):
@@ -291,7 +290,6 @@ class UpdateCurrencyRateRequest(BaseModel):
     rate: Decimal = Field(gt=0)
     rounding_mode: RoundingMode
     charm_ending: Optional[int] = Field(default=None, ge=0, le=99)
-    min_amount: Decimal = Field(gt=0)
 
 
 class SwitchAnchorRequest(BaseModel):
@@ -367,7 +365,6 @@ class PreviewRateChangeRequest(BaseModel):
     rate: Decimal = Field(gt=0)
     rounding_mode: RoundingMode
     charm_ending: Optional[int] = Field(default=None, ge=0, le=99)
-    min_amount: Decimal = Field(gt=0)
 
 
 class PreviewPricingChangeRequest(BaseModel):

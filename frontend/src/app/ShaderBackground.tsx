@@ -18,13 +18,18 @@ const EASE_DURATION_MS = 2_000;
 const ACTIVITY_EVENTS = ["pointermove", "pointerdown", "keydown", "wheel", "touchstart", "scroll"] as const;
 // Safari drops the context on sleep/wake, GPU switches and memory pressure; past this many losses the canvas is hidden for good
 const MAX_CONTEXT_LOSSES = 5;
+// A GPU that can't keep up shows as rAF falling behind; past this median frame interval the background freezes
+const SLOW_FRAME_INTERVAL_MS = 100;
+const FRAME_SAMPLE_SIZE = 30;
+// shader compile and the first page render stall the opening frames on any GPU
+const WARMUP_FRAMES = 10;
 
 /** App-wide noise-gradient background on one full-viewport canvas, mounted once at the app root. */
 export function ShaderBackground() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const uniformsRef = useRef<ShaderUniforms | null>(null);
   const loopRef = useRef<{ resume: () => void; stop: () => void } | null>(null);
-  // read by the render loop: skips drawing without recreating the WebGL context
+  // off keeps the last frame on screen: the brand gradient stays, the GPU rests
   const enabledRef = useRef(true);
   const accentColor = useEffectiveAccentColor();
   const shaderColors = useEffectiveShaderColors();
@@ -141,8 +146,29 @@ export function ShaderBackground() {
     // 0..1 multiplier on animation speed, eased toward 0 while idle
     let motion = 1;
     let running = false;
+    // set once the GPU proves too slow: the last frame stays, only resize and color changes redraw it
+    let frozen = false;
+    let warmup = WARMUP_FRAMES;
+    const intervals: number[] = [];
 
-    function render() {
+    function checkFrameRate(interval: number) {
+      if (warmup > 0) {
+        warmup--;
+        return;
+      }
+      intervals.push(interval);
+      if (intervals.length < FRAME_SAMPLE_SIZE) return;
+      // median: a single hitch (hidden tab, heavy React render) doesn't count
+      const median = intervals.sort((a, b) => a - b)[FRAME_SAMPLE_SIZE >> 1];
+      intervals.length = 0;
+      if (median > SLOW_FRAME_INTERVAL_MS) {
+        frozen = true;
+        stop();
+      }
+    }
+
+    // rafTime is set only on frames from the loop, not on the direct call from start()
+    function render(rafTime?: number) {
       const now = performance.now();
       // A plain rAF chain would wake the renderer at display refresh (120Hz on
       // ProMotion) only to skip most frames; the motion is slow enough that 30fps
@@ -165,10 +191,11 @@ export function ShaderBackground() {
       uniforms.uTimeSin.value = Math.sin(uniforms.uTime.value);
       if (enabledRef.current) renderFrame();
       if (idle && motion === 0) stop();
+      else if (rafTime !== undefined && enabledRef.current) checkFrameRate(dt);
     }
 
     function start() {
-      if (running || !enabledRef.current || context.isContextLost()) return;
+      if (running || frozen || !enabledRef.current || context.isContextLost()) return;
       running = true;
       lastTick = performance.now();
       render();
@@ -241,7 +268,7 @@ export function ShaderBackground() {
   return (
     <canvas
       ref={canvasRef}
-      className={`pointer-events-none fixed inset-0 -z-20 h-full w-full ${shaderEnabled ? "" : "hidden"}`}
+      className="pointer-events-none fixed inset-0 -z-20 h-full w-full"
     />
   );
 }

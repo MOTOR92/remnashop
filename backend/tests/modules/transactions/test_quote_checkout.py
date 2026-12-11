@@ -6,8 +6,11 @@ from uuid import uuid4
 
 import pytest
 from remnapy import RemnawaveSDK
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import AppConfig
+from app.core.db.models import Transaction
 from app.core.db.uow import UnitOfWork
 from app.core.enums import (
     Currency,
@@ -451,6 +454,113 @@ async def test_quote_with_method_includes_markup(
     assert (
         card.method_base_price - card.method_change_credit > plain.base_price - plain.change_credit
     )
+
+
+async def _yookassa_minimum(
+    gateway_repository: GatewayRepository, uow: UnitOfWork, amount: str
+) -> None:
+    async with uow:
+        await gateway_repository.update_settings(
+            PaymentGatewayType.YOOKASSA, {"min_amount": amount}
+        )
+
+
+async def _order_count(session: AsyncSession, user_id: int) -> int:
+    return (
+        await session.scalar(
+            select(func.count()).select_from(Transaction).where(Transaction.user_id == user_id)
+        )
+    ) or 0
+
+
+async def test_quote_carries_gateway_min_amount(
+    quote_use_case: QuoteCheckoutUseCase,
+    gateway_repository: GatewayRepository,
+    user_repository: UserRepository,
+    uow: UnitOfWork,
+    actor: UserDto,
+    plan: PlanDto,
+) -> None:
+    await _yookassa_minimum(gateway_repository, uow, "100")
+    buyer = await _set(user_repository, uow, actor, UpdateUserDto(personal_discount=97))
+
+    plain = await quote_use_case(buyer, _quote_dto(plan))
+    quote = await quote_use_case(
+        buyer, replace(_quote_dto(plan), gateway_type=PaymentGatewayType.YOOKASSA)
+    )
+
+    assert plain.final_price == Decimal("15")
+    assert plain.min_amount_raise == 0
+    assert quote.final_price == Decimal("100")
+    assert quote.min_amount_raise == Decimal("85")
+    assert quote.plan_price == Decimal("15")
+
+
+async def test_quote_ignores_a_minimum_in_another_currency(
+    quote_use_case: QuoteCheckoutUseCase,
+    gateway_repository: GatewayRepository,
+    user_repository: UserRepository,
+    uow: UnitOfWork,
+    actor: UserDto,
+    plan: PlanDto,
+) -> None:
+    # the minimum is in the gateway's own currency (RUB for YooKassa)
+    await _yookassa_minimum(gateway_repository, uow, "100")
+    buyer = await _set(user_repository, uow, actor, UpdateUserDto(personal_discount=97))
+
+    quote = await quote_use_case(
+        buyer,
+        replace(_quote_dto(plan), currency=Currency.USD, gateway_type=PaymentGatewayType.YOOKASSA),
+    )
+
+    assert quote.min_amount_raise == 0
+    assert quote.final_price == Decimal("15.00")
+
+
+async def test_checkout_stores_min_amount_raise(
+    checkout_use_case: CreateCheckoutUseCase,
+    gateway_repository: GatewayRepository,
+    transaction_repository: TransactionRepository,
+    user_repository: UserRepository,
+    uow: UnitOfWork,
+    _active_yookassa: None,
+    actor: UserDto,
+    plan: PlanDto,
+) -> None:
+    await _yookassa_minimum(gateway_repository, uow, "100")
+    buyer = await _set(user_repository, uow, actor, UpdateUserDto(personal_discount=97))
+
+    result = await checkout_use_case(
+        buyer, replace(_checkout_dto(buyer, plan), expected_price=Decimal("100"))
+    )
+
+    order = await transaction_repository.get_by_id(result.order_id)
+    assert order.final_price == Decimal("100")
+    assert order.min_amount_raise == Decimal("85")
+    # the raise is the gateway's, not the plan's: a later change credits 15
+    assert order.plan_snapshot.price_paid == Decimal("15")
+
+
+async def test_checkout_refuses_stale_expected_price_under_min_amount(
+    checkout_use_case: CreateCheckoutUseCase,
+    gateway_repository: GatewayRepository,
+    user_repository: UserRepository,
+    uow: UnitOfWork,
+    _active_yookassa: None,
+    actor: UserDto,
+    plan: PlanDto,
+) -> None:
+    await _yookassa_minimum(gateway_repository, uow, "100")
+    buyer = await _set(user_repository, uow, actor, UpdateUserDto(personal_discount=97))
+    before = await _order_count(gateway_repository.session, buyer.id)
+
+    with pytest.raises(ConflictError) as error:
+        await checkout_use_case(
+            buyer, replace(_checkout_dto(buyer, plan), expected_price=Decimal("15"))
+        )
+
+    assert error.value.code is ErrorCode.PRICE_CHANGED
+    assert await _order_count(gateway_repository.session, buyer.id) == before
 
 
 async def test_quote_drops_the_plan_discount_after_the_limit(

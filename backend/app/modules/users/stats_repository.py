@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.constants import TIMEZONE
 from app.core.db.models.user import User
+from app.core.dto import RecentCountsDto
 from app.core.enums import Role
 from app.modules.users.dto import UserCountsDto, UserListStatsDto
 from app.modules.users.filters import (
@@ -63,6 +64,20 @@ class UserStatsRepository:
             )
         ).one()
         return UserCountsDto(total=row[0], new=row[1])
+
+    async def count_registrations(
+        self, baseline_from: datetime, recent_from: datetime
+    ) -> RecentCountsDto:
+        # bot and cabinet alike: every customer row is one registration
+        row = (
+            await self.session.execute(
+                select(
+                    func.count().filter(User.created_at >= recent_from),
+                    func.count().filter(User.created_at < recent_from),
+                ).where(User.role == Role.USER, User.created_at >= baseline_from)
+            )
+        ).one()
+        return RecentCountsDto(recent=row[0], baseline=row[1])
 
     async def earliest_registration(self, role: Role, zone: tzinfo = TIMEZONE) -> Optional[date]:
         # the zone is applied here, not by Postgres, whose zone names may lag Python's

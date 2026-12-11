@@ -21,7 +21,7 @@ async def test_get_rate_table_seeds_three_rows(session: AsyncSession) -> None:
     assert table.anchor is Currency.USD
     assert set(table.rows) == {Currency.USD, Currency.XTR, Currency.RUB}
     assert table.rows[Currency.USD].rate == Decimal("1.000000")
-    assert table.rows[Currency.XTR].min_amount == Decimal("1.00")
+    assert table.rows[Currency.XTR].rounding_mode is RoundingMode.INTEGER
 
 
 async def test_get_rate_table_is_idempotent(session: AsyncSession) -> None:
@@ -41,7 +41,6 @@ async def test_update_rate_changes_a_row(session: AsyncSession) -> None:
             rate=Decimal("95"),
             rounding_mode=RoundingMode.INTEGER,
             charm_ending=99,
-            min_amount=Decimal("10"),
         )
     )
     table = await repo.get_rate_table()
@@ -88,7 +87,6 @@ async def test_update_rate_takes_the_settings_lock_first(
             rate=Decimal("2"),
             rounding_mode=RoundingMode.INTEGER,
             charm_ending=None,
-            min_amount=Decimal("1"),
         )
     )
 

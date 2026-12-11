@@ -16,11 +16,9 @@ class CurrencyRate(BaseSql, TimestampMixin):
     rate: Mapped[Decimal] = mapped_column(Numeric(16, 10))
     rounding_mode: Mapped[RoundingMode]
     charm_ending: Mapped[Optional[int]]
-    min_amount: Mapped[Decimal] = mapped_column(Numeric(10, 2))
 
     __table_args__ = (
         CheckConstraint("rate > 0", name="rate_positive"),
-        CheckConstraint("min_amount >= 0", name="min_amount_nonneg"),
         CheckConstraint(
             "charm_ending IS NULL OR (charm_ending >= 0 AND charm_ending <= 99)",
             name="charm_ending_range",

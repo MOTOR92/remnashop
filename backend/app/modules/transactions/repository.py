@@ -8,6 +8,7 @@ from sqlalchemy import (
     DateTime,
     Numeric,
     and_,
+    case,
     exists,
     false,
     func,
@@ -149,6 +150,7 @@ class TransactionRepository:
             plan_discount_percent=row.plan_discount_percent,
             markup_percent=row.markup_percent,
             method_markup_percent=row.method_markup_percent,
+            min_amount_raise=row.min_amount_raise,
             change_credit=row.change_credit,
             discount_source=row.discount_source,
             final_price=row.final_price,
@@ -199,6 +201,7 @@ class TransactionRepository:
             plan_discount_percent=data.plan_discount_percent,
             markup_percent=data.markup_percent,
             method_markup_percent=data.method_markup_percent,
+            min_amount_raise=data.min_amount_raise,
             change_credit=data.change_credit,
             discount_source=data.discount_source,
             final_price=data.final_price,
@@ -728,12 +731,23 @@ class TransactionRepository:
 
     async def sum_paid_promocode_discounts(self) -> tuple[int, Decimal]:
         # (paid orders, discount amount in the anchor currency)
+        # the method markup and the gateway-minimum raise sit in final_price, not in the plan's
+        price_paid = func.coalesce(
+            Transaction.plan_snapshot["price_paid"].astext.cast(Numeric),
+            Transaction.final_price,
+        )
+        plan_share = case(
+            (Transaction.final_price == 0, 0),
+            else_=Transaction.anchor_final_price
+            * price_paid
+            / func.nullif(Transaction.final_price, 0),
+        )
         stmt = select(
             func.count(),
             # the plan's discount isn't the promocode's
             func.sum(
                 Transaction.anchor_base_price * (100 - Transaction.plan_discount_percent) / 100
-                - Transaction.anchor_final_price
+                - plan_share
             ),
         ).where(
             Transaction.status == TransactionStatus.PAID,

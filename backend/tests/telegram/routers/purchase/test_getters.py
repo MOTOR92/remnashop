@@ -206,6 +206,7 @@ async def test_method_labels_price_in_each_method_currency() -> None:
                 price="199",
                 currency_symbol="₽",
                 markup=Decimal("0"),
+                min_amount=0,
             ),
         ),
         (
@@ -217,6 +218,7 @@ async def test_method_labels_price_in_each_method_currency() -> None:
                 price="100",
                 currency_symbol="★",
                 markup=Decimal("0"),
+                min_amount=0,
             ),
         ),
     ]
@@ -429,3 +431,24 @@ async def test_method_labels_price_each_yookassa_method_on_its_own() -> None:
     assert "'price': '205.97'" in data["methods"][1]["label"].text
     assert "'markup': Decimal('0')" in data["methods"][0]["label"].text
     assert "'markup': Decimal('3.5')" in data["methods"][1]["label"].text
+
+
+async def test_method_label_marks_the_minimum_payment() -> None:
+    priced = {
+        **_PRICED,
+        "prices": {"YOOKASSA.SBP": "199"},
+        "methods": [
+            {
+                "id": "YOOKASSA.SBP",
+                "gateway_type": "YOOKASSA",
+                "currency": "RUB",
+                "markup_percent": "3.5",
+                "min_amount": True,
+            },
+        ],
+    }
+    data = await method_getter.__dishka_orig_func__(
+        _manager(priced), list_active_plans=AsyncMock(return_value=_CATALOG), i18n=_i18n()
+    )
+
+    assert "'min_amount': 1" in data["methods"][0]["label"].text

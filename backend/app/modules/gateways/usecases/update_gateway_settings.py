@@ -15,9 +15,15 @@ from app.modules.gateways.field_catalog import (
     is_gateway_configured,
     validate_gateway_field_keys,
     validate_gateway_field_values,
+    validate_min_amount,
 )
-from app.modules.gateways.gateway_settings import recurring_notice_precedes_charge
+from app.modules.gateways.gateway_settings import (
+    MIN_AMOUNT_KEY,
+    recurring_notice_precedes_charge,
+)
+from app.modules.gateways.ports import GatewayCurrencies
 from app.modules.gateways.repository import GatewayRepository
+from app.modules.pricing import PricingRepository
 
 
 class UpdateGatewaySettingsUseCase(UseCase[UpdateGatewaySettingsDto, PaymentGatewayDto]):
@@ -28,10 +34,14 @@ class UpdateGatewaySettingsUseCase(UseCase[UpdateGatewaySettingsDto, PaymentGate
         gateway_repository: GatewayRepository,
         event_publisher: EventPublisher,
         uow: UnitOfWork,
+        currencies: GatewayCurrencies,
+        pricing_repository: PricingRepository,
     ) -> None:
         self._gateway_repository = gateway_repository
         self._event_publisher = event_publisher
         self._uow = uow
+        self._currencies = currencies
+        self._pricing_repository = pricing_repository
 
     async def _execute(self, actor: Actor, data: UpdateGatewaySettingsDto) -> PaymentGatewayDto:
         validate_gateway_field_keys(data.type, data.values)
@@ -55,13 +65,26 @@ class UpdateGatewaySettingsUseCase(UseCase[UpdateGatewaySettingsDto, PaymentGate
                     "The auto-renewal notice must come no later than the charge",
                     code=ErrorCode.GATEWAY_NOTICE_AFTER_CHARGE,
                 )
-            gateway = await self._gateway_repository.update_settings(data.type, data.values)
+            values = data.values
+            currency = self._currencies.currency_of(data.type, {**current, **values})
+            # the minimum is a number in the old currency: kept, it would charge 100 USD for 100 RUB
+            if (
+                MIN_AMOUNT_KEY not in values
+                and current.get(MIN_AMOUNT_KEY, "").strip()
+                and currency is not self._currencies.currency_of(data.type, current)
+            ):
+                values = {**values, MIN_AMOUNT_KEY: ""}
+            raw_min_amount = values.get(MIN_AMOUNT_KEY, "").strip()
+            if raw_min_amount:
+                rate = (await self._pricing_repository.get_rate_table()).for_currency(currency)
+                validate_min_amount(raw_min_amount, rate.rounding_mode)
+            gateway = await self._gateway_repository.update_settings(data.type, values)
             await self._event_publisher.publish(
                 GatewayChangedEvent(
                     actor=actor,
                     action="settings",
                     gateway_type=data.type,
-                    changed_fields=sorted(data.values),
+                    changed_fields=sorted(values),
                 )
             )
         logger.info(f"{actor.log} Updated settings of gateway '{data.type.value}'")

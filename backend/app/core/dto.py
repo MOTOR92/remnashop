@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Final, Optional
 
@@ -25,3 +26,10 @@ class ResponseModel(BaseModel):
     # every response sends every field, so a default doesn't make one optional
     # in the schema the dashboard's types are generated from
     model_config = ConfigDict(json_schema_serialization_defaults_required=True)
+
+
+@dataclass(frozen=True, kw_only=True)
+class RecentCountsDto:
+    # rows in the recent window and in the longer window before it
+    recent: int
+    baseline: int

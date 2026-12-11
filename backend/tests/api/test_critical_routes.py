@@ -481,10 +481,61 @@ async def test_gateway_settings_forbidden_for_plain_admin(
     assert response.status_code == 403
 
 
+async def test_gateway_min_amount_is_a_settings_field(
+    client: httpx.AsyncClient, owner_headers: dict[str, str]
+) -> None:
+    url = f"{API_V1}/gateways/RIOPAY/settings"
+
+    put = await client.put(url, json={"values": {"min_amount": "100"}}, headers=owner_headers)
+    cleared = await client.put(url, json={"values": {"min_amount": ""}}, headers=owner_headers)
+
+    assert put.status_code == 200
+    assert put.json()["values"]["min_amount"] == "100"
+    assert cleared.status_code == 200
+    assert "min_amount" not in cleared.json()["values"]
+    assert cleared.json()["defaults"] == {"min_amount": "1"}
+
+
+async def test_gateways_carry_their_currency(
+    client: httpx.AsyncClient, owner_headers: dict[str, str]
+) -> None:
+    url = f"{API_V1}/gateways"
+
+    before = {
+        g["type"]: g["currency"]
+        for g in (await client.get(url, headers=owner_headers)).json()["items"]
+    }
+    put = await client.put(
+        f"{url}/CRYPTOMUS/settings", json={"values": {"currency": "RUB"}}, headers=owner_headers
+    )
+
+    assert (before["YOOKASSA"], before["CRYPTOMUS"], before["TELEGRAM_STARS"]) == (
+        "RUB",
+        "USD",
+        "XTR",
+    )
+    assert put.status_code == 200
+    assert put.json()["currency"] == "RUB"
+
+
+@pytest.mark.parametrize("amount", ["0", "1.5", "10000", "abc"])
+async def test_gateway_min_amount_rejects_out_of_range(
+    client: httpx.AsyncClient, owner_headers: dict[str, str], amount: str
+) -> None:
+    response = await client.put(
+        f"{API_V1}/gateways/RIOPAY/settings",
+        json={"values": {"min_amount": amount}},
+        headers=owner_headers,
+    )
+
+    assert response.status_code == 400
+    assert response.json()["code"] == "GATEWAY_MIN_AMOUNT_INVALID"
+
+
 async def test_currency_rate_owner_only(
     client: httpx.AsyncClient, owner_headers: dict[str, str], admin_headers: dict[str, str]
 ) -> None:
-    payload = {"rate": "90", "rounding_mode": "INTEGER", "min_amount": "1"}
+    payload = {"rate": "90", "rounding_mode": "INTEGER"}
 
     admin_response = await client.put(
         f"{API_V1}/pricing/rates/RUB", json=payload, headers=admin_headers

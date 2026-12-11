@@ -5,7 +5,7 @@ from pydantic import BaseModel, Field
 
 from app.core.constants import MAX_MARKUP_PERCENT
 from app.core.dto import ResponseModel
-from app.core.enums import PaymentGatewayType, PaymentMethodKind
+from app.core.enums import Currency, PaymentGatewayType, PaymentMethodKind
 
 
 class GatewayResponse(ResponseModel):
@@ -20,6 +20,10 @@ class GatewayResponse(ResponseModel):
     cabinet_enabled: bool
     is_recommended: bool
     recommended_method: Optional[PaymentMethodKind]
+    # what the gateway charges in, amount fields included
+    currency: Currency
+    # what a blank field stands for where that depends on the other settings, by key
+    defaults: dict[str, str]
 
 
 class UpdateGatewaySettingsRequest(BaseModel):
@@ -69,7 +73,9 @@ class GatewayFieldConditionResponse(ResponseModel):
 
 class GatewayFieldSpecResponse(ResponseModel):
     key: str
-    kind: Literal["text", "secret", "number", "boolean", "url", "choice", "ordered_choices"]
+    kind: Literal[
+        "text", "secret", "number", "boolean", "url", "choice", "ordered_choices", "amount"
+    ]
     options: list[str]
     required: bool
     group: Optional[str]

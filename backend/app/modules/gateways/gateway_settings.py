@@ -1,3 +1,4 @@
+from decimal import Decimal, InvalidOperation
 from typing import Any, Final, Literal, Mapping, NewType, Optional, Self, cast
 
 from pydantic import (
@@ -11,7 +12,7 @@ from pydantic import (
 )
 from pydantic.config import JsonDict
 
-from app.core.enums import PaymentGatewayType, PaymentMethodKind
+from app.core.enums import Currency, PaymentGatewayType, PaymentMethodKind
 from app.core.error_codes import ErrorCode
 from app.core.exceptions import PaymentGatewayError
 
@@ -19,6 +20,15 @@ from app.core.exceptions import PaymentGatewayError
 NumericStr = NewType("NumericStr", str)
 # an https:// address the server calls, checked when saved
 HttpsUrlStr = NewType("HttpsUrlStr", str)
+# an amount in the gateway's own currency, as the admin typed it
+AmountStr = NewType("AmountStr", str)
+MIN_AMOUNT_KEY: Final[str] = "min_amount"
+# a blank minimum, by the gateway's currency
+DEFAULT_MIN_AMOUNTS: Final[dict[Currency, Decimal]] = {
+    Currency.RUB: Decimal(1),
+    Currency.XTR: Decimal(1),
+    Currency.USD: Decimal("0.1"),
+}
 # json_schema_extra key: the boolean field a field sits under in the dashboard form
 FIELD_GROUP_KEY: Final[str] = "group"
 # json_schema_extra key on a group's switch: it means something only with every channel on
@@ -55,6 +65,9 @@ class GatewaySettings(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
+    # smallest order the gateway takes; blank: DEFAULT_MIN_AMOUNTS
+    min_amount: Optional[AmountStr] = None
+
     @property
     def splits_channels(self) -> bool:
         """The bot and the cabinet pay into different shops."""
@@ -71,6 +84,22 @@ class GatewaySettings(BaseModel):
             raise PaymentGatewayError(
                 f"{cls.__name__}: invalid or missing setting(s) {missing}"
             ) from None
+
+
+def gateway_min_amount(values: Mapping[str, str], currency: Currency) -> Decimal:
+    """The smallest order the gateway takes, in its currency: the stored one or the default."""
+    raw = values.get(MIN_AMOUNT_KEY, "").strip()
+    try:
+        amount = Decimal(raw) if raw else DEFAULT_MIN_AMOUNTS[currency]
+    except InvalidOperation:
+        return DEFAULT_MIN_AMOUNTS[currency]
+    # a legacy import copies settings unchecked: NaN would fail every checkout
+    return amount if amount.is_finite() and amount > 0 else DEFAULT_MIN_AMOUNTS[currency]
+
+
+def gateway_defaults(currency: Currency) -> dict[str, str]:
+    """What a blank field stands for, for the dashboard to show."""
+    return {MIN_AMOUNT_KEY: str(DEFAULT_MIN_AMOUNTS[currency])}
 
 
 class TelegramStarsSettings(GatewaySettings):

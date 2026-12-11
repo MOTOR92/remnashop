@@ -9,6 +9,7 @@ from sqlalchemy import (
     ColumnElement,
     DateTime,
     Integer,
+    Numeric,
     Select,
     Subquery,
     case,
@@ -66,6 +67,7 @@ class TransactionStatsRepository:
             Transaction.plan_discount_percent,
             Transaction.channel,
             Transaction.id,
+            Transaction.plan_snapshot["price_paid"].astext.cast(Numeric),
         ).where(*_PAID)
 
     def _to_paid(self, row: Any) -> PaidTransactionDto:
@@ -86,6 +88,7 @@ class TransactionStatsRepository:
             plan_discount_percent=row[13],
             channel=row[14],
             transaction_id=row[15],
+            price_paid=row[16],
         )
 
     async def list_paid(self, start: Optional[datetime], end: datetime) -> list[PaidTransactionDto]:

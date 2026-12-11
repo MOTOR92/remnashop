@@ -102,6 +102,8 @@ class RecurringReservation:
             user = await self._pricer.drop_dead_promocode_discounts(user)
             # the payment method's markup as agreed, not as the shop has it now
             agreed_markup = agreed.method_markup_percent if agreed else ZERO_AMOUNT
+            # the same for the gateway's minimum: a consent without one renews as before
+            agreed_min_amount = agreed.gateway_min_amount if agreed else None
             # A one-shot discount is reserved by interactive checkouts, never by a timer.
             quote = await self._pricer.quote(
                 plan,
@@ -109,6 +111,7 @@ class RecurringReservation:
                 Currency.RUB,
                 user.model_copy(update={"purchase_discount": 0}),
                 method_markup_percent=agreed_markup,
+                gateway_min_amount=agreed_min_amount,
             )
         except AppError:
             async with self._uow:
@@ -121,7 +124,12 @@ class RecurringReservation:
             current = await self._recurring.get(subscription.id, for_update=True)
             terms = await self._reservation_terms(current, source, subscription.id)
             # consented again since the quote: the next tick prices it with the new terms
-            if terms is None or current is None or terms.method_markup_percent != agreed_markup:
+            if (
+                terms is None
+                or current is None
+                or terms.method_markup_percent != agreed_markup
+                or terms.gateway_min_amount != agreed_min_amount
+            ):
                 return
             shop = await self._settings.get_shop_settings()
             customer_email = shop.payment_email or user.email or source.customer_email
@@ -159,6 +167,7 @@ class RecurringReservation:
                     markup_percent=quote.markup_percent,
                     method_markup_percent=quote.method_markup_percent,
                     final_price=quote.final_price,
+                    min_amount_raise=quote.min_amount_raise,
                     anchor_base_price=quote.anchor_base_price,
                     anchor_final_price=quote.anchor_final_price,
                     discount_promocode_id=quote.discount_promocode_id,

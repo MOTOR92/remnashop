@@ -56,7 +56,9 @@ class RequestEmailCodeUseCase:
         async with self._uow:
             cabinet = await require_email_sign_in(self._settings_repository)
             brand = await load_email_brand(self._settings_repository)
-        await verify_captcha(cabinet, captcha_token, client_ip, self._config.cabinet.domain)
+        await verify_captcha(
+            cabinet, self._redis, captcha_token, client_ip, self._config.cabinet.domain
+        )
 
         async with self._uow:
             existing = await self._user_repository.find_by_email(email)

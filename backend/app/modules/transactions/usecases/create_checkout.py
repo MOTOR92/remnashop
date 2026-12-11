@@ -379,6 +379,7 @@ class CreateCheckoutUseCase(UseCase[CreateCheckoutDto, CheckoutResultDto, UserDt
             method_markup_percent=await self._pricer.method_markup(
                 data.gateway_type, data.payment_method
             ),
+            gateway_min_amount=await self._pricer.gateway_min_amount(data.gateway_type, currency),
         )
 
     async def _order_terms(
@@ -516,6 +517,7 @@ class CreateCheckoutUseCase(UseCase[CreateCheckoutDto, CheckoutResultDto, UserDt
                 plan_discount_percent=quote.plan_discount_percent,
                 markup_percent=quote.markup_percent,
                 method_markup_percent=quote.method_markup_percent,
+                min_amount_raise=quote.min_amount_raise,
                 final_price=quote.final_price,
                 change_credit=quote.change_credit,
                 anchor_base_price=quote.anchor_base_price,

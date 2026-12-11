@@ -48,7 +48,7 @@ def menu_subscription(
 
 
 def connect_problem(subscription: Optional[SubscriptionDto]) -> str:
-    if subscription is None or subscription.status is SubscriptionStatus.ACTIVE:
+    if subscription is None or subscription.customer_status is SubscriptionStatus.ACTIVE:
         return ""
     return subscription.customer_status.value
 

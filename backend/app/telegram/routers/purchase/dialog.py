@@ -36,6 +36,7 @@ from app.telegram.routers.purchase.handlers import (
     on_purchase_start,
     on_recurring_choice,
     on_recurring_terms,
+    on_renew_instead,
 )
 from app.telegram.states import MainMenu, Purchase
 
@@ -236,6 +237,13 @@ link_choice = Window(
 new_choice = Window(
     DynamicMedia("banner", when="banner"),
     Format("{window_text}"),
+    Button(
+        Format("{renew_text}"),
+        style=LabelIcon("renew_text"),
+        id="renew",
+        on_click=on_renew_instead,
+        when="single",
+    ),
     SwitchTo(
         Format("{confirm_text}"), style=LabelIcon("confirm_text"), id="new", state=Purchase.PLAN
     ),

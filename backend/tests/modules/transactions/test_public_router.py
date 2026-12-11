@@ -281,6 +281,7 @@ async def test_quote_returns_the_price_breakdown(
         "final_price",
         "currency",
         "method_markup_percent",
+        "min_amount_raise",
     }
     assert (await client.post(f"{API_V1}/checkout/quote", json=body)).status_code == 401
 
@@ -551,13 +552,58 @@ async def test_checkout_records_the_exact_terms_the_customer_accepted(
     order = await session.get(Transaction, response.json()["order_id"])
     recorded = await session.get(RecurringConsent, order.recurring_consent_id)
     # the payment method's markup is kept for the renewals, never shown to the customer
-    assert "method_markup_percent" not in terms
-    assert {k: v for k, v in recorded.terms.items() if k != "method_markup_percent"} == terms
+    hidden = {"method_markup_percent", "gateway_min_amount"}
+    assert not hidden & terms.keys()
+    assert {k: v for k, v in recorded.terms.items() if k not in hidden} == terms
     assert recorded.user_id == order.user_id
     assert recorded.accepted_at is not None and recorded.revoked_at is None
     assert recorded.ip_address == "127.0.0.1"
     # a box the shop started ticked is told apart from one the customer ticked
     assert recorded.prechecked is prechecked
+
+
+async def test_renewal_terms_carry_the_gateway_minimum_into_the_consent(
+    client,
+    plan,
+    auth_headers,
+    gateway_repository,
+    session,
+):
+    await gateway_repository.update_settings(
+        PaymentGatewayType.YOOKASSA,
+        {"shop_id": "1000", "api_key": "test_key", "payment_mode": "both"},
+    )
+    await gateway_repository.set_active(PaymentGatewayType.YOOKASSA, True)
+    await gateway_repository.update_settings(PaymentGatewayType.YOOKASSA, {"min_amount": "600"})
+    payload = {
+        "plan_id": plan.id,
+        "duration_days": 30,
+        "currency": "RUB",
+        "purchase_type": "NEW",
+        "gateway_type": "YOOKASSA",
+    }
+    terms = (
+        await client.post(f"{API_V1}/checkout/recurring-terms", json=payload, headers=auth_headers)
+    ).json()["terms"]
+    assert (terms["initial_amount"], terms["amount_limit"]) == ("600", "600")
+
+    response = await client.post(
+        f"{API_V1}/checkout",
+        headers=auth_headers,
+        json={
+            **payload,
+            "expected_price": terms["initial_amount"],
+            "recurring_consent": True,
+            "recurring_terms_id": terms["terms_id"],
+        },
+    )
+
+    assert response.status_code == 201
+    order = await session.get(Transaction, response.json()["order_id"])
+    assert order.final_price == Decimal("600")
+    recorded = await session.get(RecurringConsent, order.recurring_consent_id)
+    assert recorded.terms["terms_id"] == terms["terms_id"]
+    assert recorded.terms["gateway_min_amount"] == "600"
 
 
 async def test_renewal_terms_carry_the_markup_of_the_chosen_payment_method(

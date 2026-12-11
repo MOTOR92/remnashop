@@ -7,7 +7,6 @@ import {
   useBrandName,
   useEffectiveAccentColor,
   useEffectiveShaderColors,
-  useEffectiveShaderEnabled,
 } from "@entities/appearance/use-appearance";
 import type { Recap } from "@entities/overview/api";
 import { formatMoney } from "@shared/lib/format";
@@ -37,17 +36,15 @@ const LINE_CLASS = "h-px bg-gradient-to-r from-transparent via-primary/30 to-tra
 
 // the same colors as the live background
 function useShaderFrame(): string | null {
-  const enabled = useEffectiveShaderEnabled();
   const accent = useEffectiveAccentColor();
   const colors = useEffectiveShaderColors();
   return useMemo(() => {
-    if (!enabled) return null;
     return renderShaderGradientImage({
       width: SHADER_WIDTH,
       height: SHADER_HEIGHT,
       stops: resolveShaderStops(accent, colors),
     });
-  }, [enabled, accent, colors]);
+  }, [accent, colors]);
 }
 
 function Stat({ value, label, accent = false }: { value: string; label: string; accent?: boolean }) {

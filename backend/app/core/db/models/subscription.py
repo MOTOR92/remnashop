@@ -27,6 +27,12 @@ class Subscription(BaseSql, TimestampMixin):
             "grace_until",
             postgresql_where=text("grace_until IS NOT NULL"),
         ),
+        # the trial-surge check counts the last week's trials every minute
+        Index(
+            "ix_subscriptions_trial_created_at",
+            "created_at",
+            postgresql_where=text("is_trial"),
+        ),
         Index(
             "ix_subscriptions_panel_restore_due_at",
             "panel_restore_due_at",

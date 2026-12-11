@@ -111,7 +111,7 @@ def _subscription_label(
         default_icon_id=snapshot.icon_emoji_id,
         # an active unlimited one has no date to read "until"
         status="UNLIMITED"
-        if subscription.status is SubscriptionStatus.ACTIVE and subscription.is_unlimited
+        if subscription.customer_status is SubscriptionStatus.ACTIVE and subscription.is_unlimited
         else subscription.customer_status.value,
         # a custom emoji goes into the button's icon; a bare glyph has nowhere else to go
         plan_name=f"{snapshot.icon_emoji_fallback} {name}"
@@ -210,7 +210,7 @@ async def connect_getter(
     data["subscriptions"] = [
         {"id": s.id, "label": _subscription_label(runner, s, user), "url": s.url}
         for s in active
-        if s.status is SubscriptionStatus.ACTIVE and s.url
+        if s.customer_status is SubscriptionStatus.ACTIVE and s.url
     ]
     data["window_text"] = render_window_text(
         runner, "msg-subscriptions-connect", **resolve_variable_kwargs(data)

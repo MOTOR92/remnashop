@@ -18,6 +18,7 @@ from app.core.enums import (
 )
 from app.core.exceptions import ValidationError
 from app.core.utils.time import datetime_now
+from app.modules.pricing import PricingRepository
 from app.modules.recurring_payments.admin_guard import RecurringAdminGuard
 from app.modules.recurring_payments.admin_repository import RecurringPaymentAdminRepository
 from app.modules.recurring_payments.dto import (
@@ -355,7 +356,9 @@ async def test_admin_filters_and_totals_use_the_same_state_as_customer_policy(
 @pytest.mark.usefixtures("production_session_mode")
 async def test_the_list_offers_retry_exactly_when_the_retry_is_allowed(case, manager, session, uow):
     action, operator = manager
-    listing = ListRecurringPaymentsUseCase(RecurringPaymentAdminRepository(session), uow)
+    listing = ListRecurringPaymentsUseCase(
+        RecurringPaymentAdminRepository(session), uow, PricingRepository(session), case.pricer
+    )
     case.provider.reject = True
     await case.worker.system()
     [item], _ = await listing(operator, ListRecurringPaymentsDto())

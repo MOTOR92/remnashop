@@ -16,14 +16,14 @@ from app.core.usecase import UseCase
 from app.core.utils.time import datetime_now, truncate_to_ms
 from app.modules.plans import PlanDto, PlanRepository
 from app.modules.settings import GraceSettingsDto, SettingsRepository
-from app.modules.subscriptions.dto import SubscriptionDto
+from app.modules.subscriptions.dto import LIVE_STATUSES, SubscriptionDto
 from app.modules.subscriptions.eligibility import subscription_owner
 from app.modules.subscriptions.events import (
     SubscriptionExpiredEvent,
     SubscriptionGraceStartedEvent,
     SubscriptionStatusSyncedEvent,
 )
-from app.modules.subscriptions.grace import LIVE_STATUSES, grace_entry_allowed, grace_until_for
+from app.modules.subscriptions.grace import grace_entry_allowed, grace_until_for
 from app.modules.subscriptions.lifecycle import SubscriptionLifecycleService
 from app.modules.subscriptions.panel import (
     drop_connections,

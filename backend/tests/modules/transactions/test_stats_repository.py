@@ -13,12 +13,15 @@ from app.core.enums import (
     Currency,
     DiscountSource,
     PaymentGatewayType,
+    PromocodeRewardType,
     PurchaseChannel,
     PurchaseType,
     TransactionStatus,
 )
 from app.core.utils.time import datetime_now
 from app.modules.analytics.coverage import is_covered, paid_coverage
+from app.modules.promocodes.dto import CreatePromocodeDto
+from app.modules.promocodes.repository import PromocodeRepository
 from app.modules.transactions.dto import CreateTransactionDto
 from app.modules.transactions.repository import TransactionRepository
 from app.modules.transactions.stats_repository import TransactionStatsRepository
@@ -297,3 +300,57 @@ async def test_coverage_of_many_unlimited_orders_stays_in_range(
     covered = await TransactionStatsRepository(session).users_covered_at([now], now)
 
     assert user.id in covered[now]
+
+
+@pytest.mark.parametrize(
+    ("final", "price_paid", "raise_", "percent", "expected"),
+    [
+        # 300 -50%: method markup 10% -> final 165, plan price 150
+        ("165", "150", "0", 50, "150"),
+        # 300 -95%: raised to the gateway minimum 100, plan price 15
+        ("100", "15", "85", 95, "285"),
+        # no markup, no raise
+        ("150", "150", "0", 50, "150"),
+    ],
+)
+async def test_promocode_discount_is_counted_off_the_plans_price(
+    user_repository: UserRepository,
+    transaction_repository: TransactionRepository,
+    promocode_repository: PromocodeRepository,
+    uow: UnitOfWork,
+    session: AsyncSession,
+    plan_id: int,
+    final: str,
+    price_paid: str,
+    raise_: str,
+    percent: int,
+    expected: str,
+) -> None:
+    user = await user_repository.create(CreateUserDto(name="u", telegram_id=861_501))
+    promo = await promocode_repository.create(
+        CreatePromocodeDto(
+            code="HALF", reward_type=PromocodeRewardType.PERSONAL_DISCOUNT, reward=percent
+        )
+    )
+    async with uow:
+        order = await transaction_repository.create(
+            replace(
+                _order(user.id, plan_id, "promo-markup"),
+                plan_snapshot=make_plan_snapshot(plan_id=plan_id, price_paid=Decimal(price_paid)),
+                base_price=Decimal("300"),
+                anchor_base_price=Decimal("300"),
+                discount_percent=percent,
+                discount_source=DiscountSource.PERSONAL,
+                discount_promocode_id=promo.id,
+                final_price=Decimal(final),
+                anchor_final_price=Decimal(final),
+                min_amount_raise=Decimal(raise_),
+            )
+        )
+    await transaction_repository.mark_status(order.id, TransactionStatus.PAID)
+
+    count, amount = await transaction_repository.sum_paid_promocode_discounts()
+    (paid,) = await TransactionStatsRepository(session).list_paid(None, datetime_now())
+
+    assert (count, amount) == (1, Decimal(expected))
+    assert paid.user_discount_amount == Decimal(expected)
