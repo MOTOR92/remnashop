@@ -78,8 +78,8 @@ class ActivateTrialSubscriptionUseCase(UseCase[ActivateTrialDto, SubscriptionDto
                 code=ErrorCode.TRIAL_CHANNEL_REQUIRED,
             )
 
-        if data.channel == PurchaseChannel.BOT and requirements.trial_captcha_enabled:
-            await self._trial_captcha.require_pass(actor.id)
+        if data.channel == PurchaseChannel.BOT:
+            await self._trial_captcha.ensure_passed(actor.id, requirements)
 
         # Spend the flag before provisioning, not after: actor is loaded per
         # request, so two concurrent taps both read is_trial_available=True.

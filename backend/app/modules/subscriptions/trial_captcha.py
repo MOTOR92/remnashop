@@ -8,23 +8,21 @@ from typing import Final, Optional, cast
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
-from app.core.constants import REDIS_KEY_PREFIX
+from app.core.constants import REDIS_KEY_PREFIX, TIME_1H, TIME_1M
+from app.core.enums import CaptchaMode
 from app.core.error_codes import ErrorCode
 from app.core.exceptions import ValidationError
+from app.modules.settings import BotRequirementsDto, surge_captcha_on
 
-CHALLENGE_TTL_S: Final[int] = 600
-PASS_TTL_S: Final[int] = 600
-COOLDOWN_S: Final[int] = 1800
-MAX_FAILS: Final[int] = 3
-SHAPES: Final[tuple[str, ...]] = (
-    "star",
-    "heart",
-    "triangle",
-    "circle",
-    "square",
-    "cross",
-    "moon",
-    "arrow",
+CHALLENGE_TTL_S: Final[int] = 10 * TIME_1M
+PASS_TTL_S: Final[int] = 10 * TIME_1M
+COOLDOWN_S: Final[int] = TIME_1H
+MAX_FAILS: Final[int] = 2
+OPTIONS: Final[int] = 8
+# drawn the same by Apple (buttons in Telegram) and Noto (the picture): no faces,
+# no animals Apple draws as a head only
+POOL: Final[tuple[str, ...]] = tuple(
+    "🍎🍌🍇🍉🍓🍒🍍🥝🥕🌽🍄🌵🌻🌈⚡🔥❄⭐☂🐢🐙🦋🐝🐳🚗🚲✈🚀⚓⏰🔑🎈🎁🎸⚽🏀👑💎"
 )
 
 # one challenge per user; a stale callback cannot consume a newer challenge
@@ -61,7 +59,7 @@ class CaptchaResult(StrEnum):
     COOLDOWN = "COOLDOWN"
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class TrialChallenge:
     nonce: str
     answer: str
@@ -70,48 +68,50 @@ class TrialChallenge:
     @classmethod
     def new(cls) -> "TrialChallenge":
         rng = random.SystemRandom()
-        answer = rng.choice(SHAPES)
-        options = [*rng.sample([shape for shape in SHAPES if shape != answer], 5), answer]
+        answer = rng.choice(POOL)
+        options = [*rng.sample([e for e in POOL if e != answer], OPTIONS - 1), answer]
         rng.shuffle(options)
-        return cls(secrets.token_hex(8), answer, tuple(options))
+        return cls(nonce=secrets.token_hex(8), answer=answer, options=tuple(options))
 
     def dump(self) -> str:
-        return json.dumps({"nonce": self.nonce, "answer": self.answer, "options": self.options})
+        data = {"nonce": self.nonce, "answer": self.answer, "options": self.options}
+        return json.dumps(data, ensure_ascii=False)
 
     @classmethod
     def load(cls, raw: str) -> "TrialChallenge":
         data = json.loads(raw)
-        return cls(data["nonce"], data["answer"], tuple(data["options"]))
+        return cls(nonce=data["nonce"], answer=data["answer"], options=tuple(data["options"]))
 
 
 class TrialCaptcha:
     def __init__(self, redis: Redis) -> None:
         self._redis = redis
 
-    @staticmethod
-    def _keys(user_id: int) -> tuple[str, str, str]:
+    def _keys(self, user_id: int) -> tuple[str, str, str]:
         prefix = f"{REDIS_KEY_PREFIX}trial_captcha:{user_id}"
         return f"{prefix}:challenge", f"{prefix}:fail", f"{prefix}:pass"
 
     async def passed(self, user_id: int) -> bool:
         return bool(await self._redis.get(self._keys(user_id)[2]))
 
-    async def require_pass(self, user_id: int) -> None:
+    async def ensure_passed(self, user_id: int, requirements: BotRequirementsDto) -> None:
+        if not requirements.trial_captcha_enabled:
+            return
         try:
-            passed = await self.passed(user_id)
+            needed = requirements.trial_captcha_mode == CaptchaMode.ALWAYS or (
+                await surge_captcha_on(self._redis)
+            )
+            if not needed or await self.passed(user_id):
+                return
         except RedisError:
-            passed = False
-        if not passed:
-            raise ValidationError("Trial CAPTCHA required", code=ErrorCode.CAPTCHA_FAILED)
+            pass  # no store, no trial
+        raise ValidationError("Trial CAPTCHA required", code=ErrorCode.CAPTCHA_FAILED)
 
-    async def cooldown(self, user_id: int) -> int:
-        key = self._keys(user_id)[1]
-        if int(await self._redis.get(key) or 0) < MAX_FAILS:
-            return 0
-        return max(int(await self._redis.ttl(key)), 1)
+    async def attempts_left(self, user_id: int) -> int:
+        return max(MAX_FAILS - int(await self._redis.get(self._keys(user_id)[1]) or 0), 0)
 
     async def challenge(self, user_id: int) -> Optional[TrialChallenge]:
-        if await self.cooldown(user_id):
+        if not await self.attempts_left(user_id):
             return None
         key = self._keys(user_id)[0]
         current = await self._redis.get(key)

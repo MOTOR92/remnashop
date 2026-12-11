@@ -409,6 +409,7 @@ class BotRequirementsResponse(ResponseModel):
     channel_url: Optional[str]
     trial_channel_guard: bool
     trial_captcha_enabled: bool
+    trial_captcha_mode: CaptchaMode
 
 
 class UpdateBotRequirementsRequest(BaseModel):
@@ -417,6 +418,7 @@ class UpdateBotRequirementsRequest(BaseModel):
     channel_url: Optional[HttpUrl] = None
     trial_channel_guard: bool = False
     trial_captcha_enabled: Optional[bool] = None
+    trial_captcha_mode: Optional[CaptchaMode] = None
 
     @field_validator("channel_id", mode="before")
     @classmethod

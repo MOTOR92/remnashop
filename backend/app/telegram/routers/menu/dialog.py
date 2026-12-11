@@ -6,7 +6,6 @@ from aiogram_dialog.widgets.text import Format
 from app.telegram.dialogs.keyboard import ConfigKeyboard
 from app.telegram.routers.menu.catalog import register_menu_catalog
 from app.telegram.routers.menu.getters import menu_getter
-from app.telegram.routers.menu.trial_captcha import captcha_window
 from app.telegram.states import MainMenu
 
 register_menu_catalog()
@@ -20,4 +19,4 @@ main = Window(
     getter=menu_getter,
 )
 
-router = Dialog(main, captcha_window)
+router = Dialog(main)

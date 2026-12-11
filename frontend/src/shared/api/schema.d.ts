@@ -963,6 +963,7 @@ export interface components {
             channel_url: string | null;
             /** Trial Captcha Enabled */
             trial_captcha_enabled: boolean;
+            trial_captcha_mode: components["schemas"]["CaptchaMode"];
             /** Trial Channel Guard */
             trial_channel_guard: boolean;
         };
@@ -6517,6 +6518,7 @@ export interface components {
             channel_url?: string | null;
             /** Trial Captcha Enabled */
             trial_captcha_enabled?: boolean | null;
+            trial_captcha_mode?: components["schemas"]["CaptchaMode"] | null;
             /**
              * Trial Channel Guard
              * @default false

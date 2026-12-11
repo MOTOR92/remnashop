@@ -29,6 +29,7 @@ from app.core.db.models import (
 )
 from app.core.db.uow import UnitOfWork
 from app.core.enums import (
+    CaptchaMode,
     Currency,
     DiscountSource,
     LegalAcceptanceTrigger,
@@ -2820,6 +2821,7 @@ async def test_free_bot_checkout_requires_captcha(
                 channel_url=None,
                 trial_channel_guard=False,
                 trial_captcha_enabled=True,
+                trial_captcha_mode=CaptchaMode.ALWAYS,
             )
         )
     dto = replace(

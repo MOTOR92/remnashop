@@ -3,7 +3,6 @@ from app.modules.cabinet_auth.attempts import (
     EMAIL_VERIFY_FAILURES,
     OAUTH_CALLBACK_FAILURES,
 )
-from app.modules.cabinet_auth.captcha import keep_surge_captcha_on
 from app.modules.cabinet_auth.deeplink_store import DeeplinkStore
 from app.modules.cabinet_auth.di import get_cabinet_auth_providers
 from app.modules.cabinet_auth.dto import DeeplinkTicketDto, InviteCodesDto, TelegramProfileDto
@@ -47,7 +46,6 @@ __all__ = [
     "fail_budget_exhausted",
     "get_cabinet_auth_providers",
     "is_allowed_domain",
-    "keep_surge_captcha_on",
     "require_email_sign_in",
     "send_limit_hit",
     "telegram_profile_from_oauth",

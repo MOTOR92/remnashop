@@ -791,18 +791,14 @@ frg-purchase-recurring-preserved = Разовая оплата не отменя
 
 frg-purchase-recurring-plan-change = При смене тарифа автопродление прежней подписки отключается. Для нового тарифа нужно отдельное согласие.
 
-msg-trial-captcha = Подтвердите, что вы не робот. Выберите фигуру на картинке.
-msg-trial-captcha-cooldown = Слишком много неверных ответов. Попробуйте через 30 минут.
+msg-trial-captcha =
+    Подтвердите, что вы не робот. Нажмите на эмодзи с картинки — он самый большой.
+    Осталось попыток: { $attempts }.
+msg-trial-captcha-cooldown = Слишком много неверных ответов. Попробуйте получить пробный период через час.
 msg-trial-captcha-unavailable = Проверка временно недоступна. Попробуйте позже.
-msg-trial-captcha-wrong = Неверный ответ. Попробуйте ещё раз.
-msg-trial-captcha-stale = Задание устарело. Выберите фигуру на новой картинке.
-btn-trial-captcha-back = Назад
-btn-trial-captcha-star = Звезда
-btn-trial-captcha-heart = Сердце
-btn-trial-captcha-triangle = Треугольник
-btn-trial-captcha-circle = Круг
-btn-trial-captcha-square = Квадрат
-btn-trial-captcha-cross = Крест
-btn-trial-captcha-moon = Месяц
-btn-trial-captcha-arrow = Стрелка
-msg-trial-captcha-passed = Проверка пройдена. Подтвердите заказ ещё раз.
+ntf-trial-captcha =
+    .wrong = Неверно. Вот новая картинка.
+    .stale = Эта картинка устарела. Выберите эмодзи на новой.
+    .cooldown = Неверно. Попробуйте через час.
+    .passed = Проверка пройдена. Подтвердите заказ ещё раз.
+    .unavailable = Проверка временно недоступна. Попробуйте позже.

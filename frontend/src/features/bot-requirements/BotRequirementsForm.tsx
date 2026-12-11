@@ -2,7 +2,7 @@ import { ClipboardCheck, Gift, Megaphone, ShieldCheck } from "lucide-react";
 import { useEffect, useId, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 
-import { getBotRequirements, updateBotRequirements } from "@entities/settings/api";
+import { getBotRequirements, updateBotRequirements, type CaptchaMode } from "@entities/settings/api";
 import { usePermissions } from "@entities/user/use-current-user";
 import { ApiError, getErrorMessage } from "@shared/api/http";
 import { toast } from "@shared/lib/toast";
@@ -14,10 +14,12 @@ import { Input } from "@shared/ui/glass/Input";
 import { Row } from "@shared/ui/glass/Row";
 import { Section, SectionFields, SectionRows } from "@shared/ui/glass/Section";
 import { Switch } from "@shared/ui/glass/Switch";
+import { PillTabs } from "@shared/ui/PillTabs";
 import { SaveFooter } from "@shared/ui/SaveFooter";
 import { Spinner } from "@shared/ui/Spinner";
 
 const CHANNEL_ID_PATTERN = /^-?\d+$/;
+const CAPTCHA_MODES: CaptchaMode[] = ["ALWAYS", "SURGE"];
 
 const blankToNull = (value: string): string | null => (value.trim() === "" ? null : value.trim());
 
@@ -48,6 +50,7 @@ export function BotRequirementsForm() {
   const [channelUrl, setChannelUrl] = useState("");
   const [trialChannelGuard, setTrialChannelGuard] = useState(false);
   const [trialCaptchaEnabled, setTrialCaptchaEnabled] = useState(false);
+  const [trialCaptchaMode, setTrialCaptchaMode] = useState<CaptchaMode>("SURGE");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const id = useId();
 
@@ -58,6 +61,7 @@ export function BotRequirementsForm() {
     setChannelUrl(state.data.channel_url ?? "");
     setTrialChannelGuard(state.data.trial_channel_guard);
     setTrialCaptchaEnabled(state.data.trial_captcha_enabled);
+    setTrialCaptchaMode(state.data.trial_captcha_mode);
   }, [state]);
 
   const validation = useFieldValidation<"channelId" | "channelUrl">();
@@ -94,6 +98,7 @@ export function BotRequirementsForm() {
         channel_url: blankToNull(normalizedUrl),
         trial_channel_guard: trialChannelGuard,
         trial_captcha_enabled: trialCaptchaEnabled,
+        trial_captcha_mode: trialCaptchaMode,
       });
       setData(requirements);
       validation.reset();
@@ -117,7 +122,8 @@ export function BotRequirementsForm() {
       channelId !== (saved.channel_id === null ? "" : String(saved.channel_id)) ||
       channelUrl !== (saved.channel_url ?? "") ||
       trialChannelGuard !== saved.trial_channel_guard ||
-      trialCaptchaEnabled !== saved.trial_captcha_enabled);
+      trialCaptchaEnabled !== saved.trial_captcha_enabled ||
+      trialCaptchaMode !== saved.trial_captcha_mode);
 
   return (
     <form onSubmit={(event) => void handleSubmit(event)}>
@@ -154,6 +160,18 @@ export function BotRequirementsForm() {
                 icon={ShieldCheck}
                 label={t("settings.botRequirements.trialCaptcha")}
                 description={t("settings.botRequirements.trialCaptchaHint")}
+                expanded={trialCaptchaEnabled}
+                chevron={false}
+                panel={
+                  <Field label={t("settings.botRequirements.trialCaptchaMode")} hint={t("settings.cabinetAuth.captcha.modeHint")}>
+                    <PillTabs
+                      items={CAPTCHA_MODES.map((mode) => ({ key: mode, label: t(`settings.cabinetAuth.captcha.modes.${mode}`) }))}
+                      activeKey={trialCaptchaMode}
+                      onSelect={setTrialCaptchaMode}
+                      disabled={!canManage}
+                    />
+                  </Field>
+                }
               >
                 <Switch checked={trialCaptchaEnabled} onChange={setTrialCaptchaEnabled} />
               </Row>

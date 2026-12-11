@@ -3,7 +3,10 @@ from aiogram.fsm.state import State, StatesGroup
 
 class MainMenu(StatesGroup):
     MAIN = State()
-    CAPTCHA = State()
+
+
+class TrialCheck(StatesGroup):
+    MAIN = State()
 
 
 class Subscriptions(StatesGroup):

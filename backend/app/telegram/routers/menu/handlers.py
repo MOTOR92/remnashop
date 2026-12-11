@@ -32,7 +32,7 @@ from app.telegram.i18n import format_wait, get_translator
 from app.telegram.notice import answer_notice
 from app.telegram.routers.menu.getters import connect_problem, menu_subscription
 from app.telegram.routers.purchase.handlers import PLAN_CODE_KEY
-from app.telegram.states import MainMenu, Purchase, Subscriptions
+from app.telegram.states import MainMenu, Purchase, Subscriptions, TrialCheck
 
 router = Router(name=__name__)
 
@@ -114,7 +114,7 @@ async def activate_menu_trial(
     except ValidationError as error:
         if error.code == ErrorCode.CAPTCHA_FAILED:
             await callback.answer()
-            await dialog_manager.start(MainMenu.CAPTCHA)
+            await dialog_manager.start(TrialCheck.MAIN)
             return
         logger.exception(f"{user.log} Trial activation failed")
         await answer_notice(callback, runner.get("ntf-common.trial-unavailable"))

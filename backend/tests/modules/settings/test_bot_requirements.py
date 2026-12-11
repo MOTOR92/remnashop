@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.db.models.event_outbox import EventOutboxEntry
 from app.core.db.models.user import User
 from app.core.db.uow import UnitOfWork
-from app.core.enums import Locale, Role
+from app.core.enums import CaptchaMode, Locale, Role
 from app.core.error_codes import ErrorCode
 from app.core.exceptions import ValidationError
 from app.core.ports import EventPublisher
@@ -166,5 +166,10 @@ async def test_trial_captcha_setting_independent_and_preserved(
     assert enabled.channel_required is False
     unchanged = await use_case(_OWNER, _requirements())
     assert unchanged.trial_captcha_enabled is True
+    assert unchanged.trial_captcha_mode == CaptchaMode.SURGE
+    always = await use_case(_OWNER, _requirements(trial_captcha_mode=CaptchaMode.ALWAYS))
+    assert always.trial_captcha_mode == CaptchaMode.ALWAYS
+    assert always.trial_captcha_enabled is True
     disabled = await use_case(_OWNER, _requirements(trial_captcha_enabled=False))
     assert disabled.trial_captcha_enabled is False
+    assert disabled.trial_captcha_mode == CaptchaMode.ALWAYS

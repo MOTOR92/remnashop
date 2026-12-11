@@ -3,7 +3,7 @@ from typing import Any
 
 from aiogram.enums import ContentType, ParseMode
 from aiogram.types import CallbackQuery
-from aiogram_dialog import DialogManager, Window
+from aiogram_dialog import Dialog, DialogManager, Window
 from aiogram_dialog.api.entities import MediaAttachment
 from aiogram_dialog.widgets.kbd import Cancel, Group, Select
 from aiogram_dialog.widgets.media import DynamicMedia
@@ -15,18 +15,20 @@ from loguru import logger
 from redis.exceptions import RedisError
 
 from app.core.constants import USER_KEY
+from app.core.utils.telegram_text import premium_emoji_glyphs
 from app.modules.subscriptions import (
+    POOL,
     ActivateTrialSubscriptionUseCase,
     CaptchaResult,
     GetAvailableTrialUseCase,
     TrialCaptcha,
 )
 from app.modules.users import UserDto
-from app.telegram.dialogs.rendering import render_window_text
+from app.telegram.dialogs.rendering import LabelIcon, label_with_icon, render_window_text
 from app.telegram.i18n import get_translator
 from app.telegram.routers.menu.handlers import activate_menu_trial
 from app.telegram.routers.menu.trial_captcha_image import image_path
-from app.telegram.states import MainMenu
+from app.telegram.states import TrialCheck
 
 
 @inject
@@ -38,19 +40,21 @@ async def captcha_getter(
 ) -> dict[str, Any]:
     user: UserDto = dialog_manager.middleware_data[USER_KEY]
     runner = get_translator(i18n, user)
-    data: dict[str, Any] = {"back": runner.get("btn-trial-captcha-back"), "options": []}
+    data: dict[str, Any] = {"back": label_with_icon(runner, "btn-back.general"), "options": []}
     try:
         challenge = await captcha.challenge(user.id)
         if challenge is None:
             data["text"] = render_window_text(runner, "msg-trial-captcha-cooldown")
             return data
+        attempts = await captcha.attempts_left(user.id)
         data["image"] = MediaAttachment(
             ContentType.PHOTO, path=await asyncio.to_thread(image_path, challenge)
         )
-        data["text"] = render_window_text(runner, "msg-trial-captcha")
+        data["text"] = render_window_text(runner, "msg-trial-captcha", attempts=attempts)
+        # the emoji is the label: nothing to translate; its pool index keeps callback data ASCII
         data["options"] = [
-            {"id": f"{challenge.nonce}-{shape}", "label": runner.get(f"btn-trial-captcha-{shape}")}
-            for shape in challenge.options
+            {"id": f"{challenge.nonce}-{POOL.index(emoji)}", "label": emoji}
+            for emoji in challenge.options
         ]
     except (RedisError, OSError, ValueError):
         logger.warning(f"{user.log} Trial CAPTCHA unavailable")
@@ -71,43 +75,47 @@ async def on_answer(
 ) -> None:
     user: UserDto = dialog_manager.middleware_data[USER_KEY]
     runner = get_translator(i18n, user)
-    nonce, _, choice = item_id.partition("-")
+    nonce, _, index = item_id.partition("-")
+    if not index.isdigit() or int(index) >= len(POOL):
+        await callback.answer()
+        return
     try:
-        result = await captcha.answer(user.id, nonce, choice)
+        result = await captcha.answer(user.id, nonce, POOL[int(index)])
     except RedisError:
-        await callback.answer(runner.get("msg-trial-captcha-unavailable"), show_alert=True)
+        text = runner.get("ntf-trial-captcha.unavailable")
+        await callback.answer(premium_emoji_glyphs(text), show_alert=True)
         return
     if result == CaptchaResult.PASSED:
         start_data = dialog_manager.start_data
         if isinstance(start_data, dict) and start_data.get("checkout"):
-            await callback.answer(runner.get("msg-trial-captcha-passed"))
+            await callback.answer(premium_emoji_glyphs(runner.get("ntf-trial-captcha.passed")))
             await dialog_manager.done()
         else:
             await activate_menu_trial(
                 callback, dialog_manager, get_available_trial, activate_trial_subscription, i18n
             )
         return
-    await callback.answer(
-        runner.get(f"msg-trial-captcha-{result.value.lower()}"),
-        show_alert=result == CaptchaResult.COOLDOWN,
-    )
+    text = runner.get(f"ntf-trial-captcha.{result.value.lower()}")
+    await callback.answer(premium_emoji_glyphs(text), show_alert=result == CaptchaResult.COOLDOWN)
 
 
-captcha_window = Window(
-    DynamicMedia("image", when="image"),
-    Format("{text}"),
-    Group(
-        Select(
-            Format("{item[label]}"),
-            id="trial_answer",
-            item_id_getter=lambda item: item["id"],
-            items="options",
-            on_click=on_answer,  # type: ignore[arg-type]
+router = Dialog(
+    Window(
+        DynamicMedia("image", when="image"),
+        Format("{text}"),
+        Group(
+            Select(
+                Format("{item[label]}"),
+                id="trial_answer",
+                item_id_getter=lambda item: item["id"],
+                items="options",
+                on_click=on_answer,  # type: ignore[arg-type]
+            ),
+            width=4,
         ),
-        width=2,
+        Cancel(Format("{back}"), style=LabelIcon("back"), id="trial_back"),
+        parse_mode=ParseMode.HTML,
+        state=TrialCheck.MAIN,
+        getter=captcha_getter,
     ),
-    Cancel(Format("{back}"), id="trial_back"),
-    parse_mode=ParseMode.HTML,
-    state=MainMenu.CAPTCHA,
-    getter=captcha_getter,
 )

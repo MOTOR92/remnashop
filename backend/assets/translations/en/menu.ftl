@@ -777,18 +777,14 @@ frg-purchase-recurring-preserved = A one-time payment does not cancel auto-renew
 
 frg-purchase-recurring-plan-change = Changing the plan turns off auto-renewal of the previous subscription. The new plan needs separate consent.
 
-msg-trial-captcha = Confirm you are not a robot. Choose the shape in the image.
-msg-trial-captcha-cooldown = Too many wrong answers. Please return in 30 minutes.
-msg-trial-captcha-unavailable = The verification is temporarily unavailable. Try again later.
-msg-trial-captcha-wrong = Wrong answer. Try the new image.
-msg-trial-captcha-stale = This challenge expired. Choose from the new image.
-btn-trial-captcha-back = Back
-btn-trial-captcha-star = Star
-btn-trial-captcha-heart = Heart
-btn-trial-captcha-triangle = Triangle
-btn-trial-captcha-circle = Circle
-btn-trial-captcha-square = Square
-btn-trial-captcha-cross = Cross
-btn-trial-captcha-moon = Moon
-btn-trial-captcha-arrow = Arrow
-msg-trial-captcha-passed = Verification passed. Confirm the order again.
+msg-trial-captcha =
+    Confirm you are not a robot. Tap the emoji from the picture — it is the largest one.
+    Attempts left: { $attempts }.
+msg-trial-captcha-cooldown = Too many wrong answers. Try to get the trial again in an hour.
+msg-trial-captcha-unavailable = The check is temporarily unavailable. Try again later.
+ntf-trial-captcha =
+    .wrong = Wrong. Here is a new picture.
+    .stale = This picture has expired. Choose from the new one.
+    .cooldown = Wrong. Try again in an hour.
+    .passed = Check passed. Confirm the order again.
+    .unavailable = The check is temporarily unavailable. Try again later.

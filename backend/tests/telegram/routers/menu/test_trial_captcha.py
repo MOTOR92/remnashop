@@ -8,10 +8,17 @@ from app.core.enums import Currency
 from app.core.error_codes import ErrorCode
 from app.core.exceptions import ValidationError
 from app.modules.subscriptions.dto import GetAvailableTrialDto
-from app.modules.subscriptions.trial_captcha import CaptchaResult
+from app.modules.subscriptions.trial_captcha import POOL, CaptchaResult
+from app.telegram.routers.menu import trial_captcha
 from app.telegram.routers.menu.handlers import on_get_trial
 from app.telegram.routers.menu.trial_captcha import on_answer
-from app.telegram.states import MainMenu, Subscriptions
+from app.telegram.states import Subscriptions, TrialCheck
+
+
+@pytest.fixture(autouse=True)
+def _runner(monkeypatch: pytest.MonkeyPatch) -> None:
+    runner = MagicMock(get=lambda key, **kwargs: key)
+    monkeypatch.setattr(trial_captcha, "get_translator", lambda *args: runner)
 
 
 def _manager() -> MagicMock:
@@ -43,7 +50,7 @@ async def test_guard_opens_native_dialog() -> None:
         activate_trial_subscription=activate,
         i18n=MagicMock(),
     )
-    manager.start.assert_awaited_once_with(MainMenu.CAPTCHA)
+    manager.start.assert_awaited_once_with(TrialCheck.MAIN)
 
 
 @pytest.mark.parametrize(
@@ -57,13 +64,13 @@ async def test_rejected_answer_never_activates(result: CaptchaResult) -> None:
         MagicMock(answer=AsyncMock()),
         MagicMock(),
         manager,
-        "nonce-star",
+        "nonce-3",
         captcha=captcha,
         get_available_trial=AsyncMock(return_value=_trial()),
         activate_trial_subscription=activate,
         i18n=MagicMock(),
     )
-    captcha.answer.assert_awaited_once_with(42, "nonce", "star")
+    captcha.answer.assert_awaited_once_with(42, "nonce", POOL[3])
     activate.assert_not_awaited()
 
 
@@ -75,7 +82,7 @@ async def test_correct_answer_uses_the_normal_activation() -> None:
         MagicMock(answer=AsyncMock()),
         MagicMock(),
         manager,
-        "nonce-star",
+        "nonce-3",
         captcha=captcha,
         get_available_trial=AsyncMock(return_value=_trial()),
         activate_trial_subscription=activate,
@@ -94,7 +101,7 @@ async def test_checkout_returns_to_confirmation() -> None:
         MagicMock(answer=AsyncMock()),
         MagicMock(),
         manager,
-        "nonce-star",
+        "nonce-3",
         captcha=captcha,
         get_available_trial=AsyncMock(),
         activate_trial_subscription=activate,
@@ -102,3 +109,19 @@ async def test_checkout_returns_to_confirmation() -> None:
     )
     manager.done.assert_awaited_once()
     activate.assert_not_awaited()
+
+
+@pytest.mark.parametrize("item_id", ["nonce-99", "nonce-x", "nonce"])
+async def test_forged_answer_is_ignored(item_id: str) -> None:
+    captcha = MagicMock(answer=AsyncMock())
+    await on_answer.__dishka_orig_func__(
+        MagicMock(answer=AsyncMock()),
+        MagicMock(),
+        _manager(),
+        item_id,
+        captcha=captcha,
+        get_available_trial=AsyncMock(),
+        activate_trial_subscription=AsyncMock(),
+        i18n=MagicMock(),
+    )
+    captcha.answer.assert_not_awaited()

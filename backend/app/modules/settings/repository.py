@@ -174,6 +174,8 @@ class SettingsRepository:
         row.trial_channel_guard = data.trial_channel_guard
         if data.trial_captcha_enabled is not None:
             row.trial_captcha_enabled = data.trial_captcha_enabled
+        if data.trial_captcha_mode is not None:
+            row.trial_captcha_mode = data.trial_captcha_mode
 
         await self.session.flush()
         await self.session.refresh(row)

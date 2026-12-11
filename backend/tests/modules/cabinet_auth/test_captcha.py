@@ -7,6 +7,7 @@ from app.core.db.uow import UnitOfWork
 from app.core.enums import CaptchaMode, CaptchaProvider
 from app.core.error_codes import ErrorCode
 from app.modules.cabinet_auth import captcha
+from app.modules.settings import keep_surge_captcha_on
 from app.modules.settings.dto import UpdateCabinetAuthSettingsDto, UpdateEmailSettingsDto
 from app.modules.settings.repository import SettingsRepository
 from tests.fakes.dispatch import RecordingDispatch
@@ -112,7 +113,7 @@ async def test_surge_mode_asks_for_the_captcha_only_during_a_surge(
     assert quiet.status_code == 204
     assert len(email_dispatch.messages) == 1
 
-    await captcha.keep_surge_captcha_on(redis)
+    await keep_surge_captcha_on(redis)
     surge = await client.post(_CODE_URL, json={"email": "surge@mail.ru"})
     assert surge.status_code == 403
     assert surge.json()["code"] == ErrorCode.CAPTCHA_FAILED

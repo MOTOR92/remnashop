@@ -552,6 +552,7 @@ class BotRequirementsDto(BaseDto, TimestampMixin):
     channel_url: Optional[str] = None
     trial_channel_guard: bool = False
     trial_captcha_enabled: bool = False
+    trial_captcha_mode: CaptchaMode = CaptchaMode.SURGE
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -561,7 +562,9 @@ class UpdateBotRequirementsDto:
     channel_id: Optional[int]
     channel_url: Optional[str]
     trial_channel_guard: bool
+    # None keeps the stored value: older dashboards don't send these
     trial_captcha_enabled: Optional[bool] = None
+    trial_captcha_mode: Optional[CaptchaMode] = None
 
 
 @dataclass(frozen=True, kw_only=True)

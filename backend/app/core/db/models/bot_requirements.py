@@ -5,6 +5,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db.base import BaseSql
 from app.core.db.timestamp import TimestampMixin
+from app.core.enums import CaptchaMode
 
 
 class BotRequirements(BaseSql, TimestampMixin):
@@ -17,3 +18,6 @@ class BotRequirements(BaseSql, TimestampMixin):
     # leaving the channel pauses the customer's trials, coming back resumes them
     trial_channel_guard: Mapped[bool] = mapped_column(default=False, server_default="false")
     trial_captcha_enabled: Mapped[bool] = mapped_column(default=False, server_default="false")
+    trial_captcha_mode: Mapped[CaptchaMode] = mapped_column(
+        default=CaptchaMode.SURGE, server_default="SURGE"
+    )

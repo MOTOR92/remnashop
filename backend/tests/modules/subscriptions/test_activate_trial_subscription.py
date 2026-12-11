@@ -10,7 +10,7 @@ from sqlalchemy import select
 from app.core.config import AppConfig
 from app.core.db.models import EventOutboxEntry
 from app.core.db.uow import UnitOfWork
-from app.core.enums import PlanType
+from app.core.enums import CaptchaMode, PlanType
 from app.core.error_codes import ErrorCode
 from app.core.exceptions import ValidationError
 from app.core.ports import EventPublisher
@@ -108,6 +108,7 @@ async def test_activates_a_trial_and_spends_the_flag(
                 channel_url=None,
                 trial_channel_guard=False,
                 trial_captcha_enabled=True,
+                trial_captcha_mode=CaptchaMode.ALWAYS,
             )
         )
     with pytest.raises(ValidationError) as error:

@@ -11,7 +11,6 @@ from app.core.events import EVENT_ROW_FIELDS, SystemEvent
 from app.core.ports import EventPublisher
 from app.core.usecase import UseCase
 from app.core.utils.time import datetime_now
-from app.modules.cabinet_auth import keep_surge_captcha_on
 from app.modules.event_log import EventOutboxRepository
 from app.modules.notifications import DeliverNotificationDto, DeliverNotificationUseCase
 from app.modules.overview.dto import AttentionKind
@@ -25,6 +24,7 @@ from app.modules.overview.system_health import (
     read_service_problems,
     read_surge_problems,
 )
+from app.modules.settings import keep_surge_captcha_on
 from app.modules.subscriptions import SubscriptionStatsRepository
 from app.modules.transactions import TransactionStatsRepository
 from app.modules.users import UserStatsRepository

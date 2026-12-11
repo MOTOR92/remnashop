@@ -39,6 +39,7 @@ def setup_routers(router: Router) -> None:
         referral_inline.router,
         menu.handlers.router,
         menu.dialog.router,
+        menu.trial_captcha.router,
         subscriptions.dialog.router,
         purchase.dialog.router,
         payment_result.dialog.router,

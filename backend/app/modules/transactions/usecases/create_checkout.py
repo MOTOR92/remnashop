@@ -132,8 +132,7 @@ class CreateCheckoutUseCase(UseCase[CreateCheckoutDto, CheckoutResultDto, UserDt
         if plan.is_trial and is_free and channel is PurchaseChannel.BOT:
             async with self._uow:
                 requirements = await self._settings_repository.get_bot_requirements()
-            if requirements.trial_captcha_enabled:
-                await self._trial_captcha.require_pass(user_id)
+            await self._trial_captcha.ensure_passed(user_id, requirements)
 
     async def _return_url(self, data: CreateCheckoutDto, order_id: int) -> Optional[str]:
         if data.channel is PurchaseChannel.BOT:

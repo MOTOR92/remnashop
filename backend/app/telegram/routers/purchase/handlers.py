@@ -54,7 +54,7 @@ from app.telegram.i18n import get_translator
 from app.telegram.notice import answer_notice
 from app.telegram.recurring import consent_callback_id
 from app.telegram.routers.legal.handlers import send_recurring_terms
-from app.telegram.states import MainMenu, Purchase
+from app.telegram.states import MainMenu, Purchase, TrialCheck
 
 PAYMENT_URL_KEY: Final[str] = "payment_url"
 # the last order this window created: a new selection's order replaces it
@@ -685,7 +685,7 @@ async def on_confirm(
     except AppError as error:
         if error.code is ErrorCode.CAPTCHA_FAILED:
             await callback.answer()
-            await dialog_manager.start(MainMenu.CAPTCHA, data={"checkout": True})
+            await dialog_manager.start(TrialCheck.MAIN, data={"checkout": True})
             return
         if error.code is ErrorCode.PAYMENTS_DISABLED:
             # the text promises a message once payments are back

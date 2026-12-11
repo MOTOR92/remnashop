@@ -69,6 +69,7 @@ from app.modules.subscriptions.stats_repository import SubscriptionStatsReposito
 from app.modules.subscriptions.traffic_reset import next_traffic_reset
 from app.modules.subscriptions.trial_captcha import (
     CHALLENGE_TTL_S,
+    POOL,
     CaptchaResult,
     TrialCaptcha,
     TrialChallenge,
@@ -94,6 +95,7 @@ from app.modules.subscriptions.usecases import (
 __all__ = [
     "CHALLENGE_TTL_S",
     "IDEMPOTENCY_KEY_RETENTION_DAYS",
+    "POOL",
     "ActivateTrialDto",
     "ActivateTrialSubscriptionUseCase",
     "AddOnEntitlementDto",

@@ -5,8 +5,8 @@ from app.core.config import AppConfig
 from app.core.config.cabinet import CabinetConfig
 from app.core.db.uow import UnitOfWork
 from app.core.enums import CaptchaMode, OAuthProvider
-from app.modules.cabinet_auth import keep_surge_captcha_on
 from app.modules.cabinet_auth.usecases import GetCabinetMethodsUseCase
+from app.modules.settings import keep_surge_captcha_on
 from app.modules.settings.dto import (
     UpdateBotSettingsDto,
     UpdateCabinetAuthSettingsDto,
