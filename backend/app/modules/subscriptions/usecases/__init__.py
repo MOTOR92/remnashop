@@ -86,6 +86,7 @@ from app.modules.subscriptions.usecases.reset_subscription_traffic import (
 from app.modules.subscriptions.usecases.restore_due_panel_configs import (
     RestoreDuePanelConfigsUseCase,
 )
+from app.modules.subscriptions.usecases.revoke_blocked_trial import RevokeBlockedTrialUseCase
 from app.modules.subscriptions.usecases.set_subscription_enabled import (
     SetSubscriptionEnabledUseCase,
 )
@@ -148,6 +149,7 @@ __all__ = [
     "RenameDeviceUseCase",
     "ResetSubscriptionTrafficUseCase",
     "RestoreDuePanelConfigsUseCase",
+    "RevokeBlockedTrialUseCase",
     "SetSubscriptionEnabledUseCase",
     "StartPanelSyncFromUseCase",
     "StartPanelSyncToUseCase",

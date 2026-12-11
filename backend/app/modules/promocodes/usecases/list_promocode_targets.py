@@ -13,6 +13,7 @@ from app.modules.subscriptions import (
     SubscriptionRepository,
     with_current_plan_labels,
 )
+from app.modules.transactions import TransactionRepository
 from app.modules.users import UserDto
 
 
@@ -28,6 +29,7 @@ class ListPromocodeTargetsUseCase(UseCase[ListPromocodeTargetsDto, list[Subscrip
         subscription_repository: SubscriptionRepository,
         plan_repository: PlanRepository,
         referrer_lookup: ReferrerLookup,
+        transaction_repository: TransactionRepository,
         targets: PromocodeTargets,
         uow: UnitOfWork,
     ) -> None:
@@ -35,6 +37,7 @@ class ListPromocodeTargetsUseCase(UseCase[ListPromocodeTargetsDto, list[Subscrip
         self._subscription_repository = subscription_repository
         self._plan_repository = plan_repository
         self._referrer_lookup = referrer_lookup
+        self._transaction_repository = transaction_repository
         self._targets = targets
         self._uow = uow
 
@@ -44,7 +47,11 @@ class ListPromocodeTargetsUseCase(UseCase[ListPromocodeTargetsDto, list[Subscrip
         async with self._uow:
             promo = await get_usable_promocode(self._promocode_repository, data.code)
         await assert_available_to(
-            promo, actor, self._subscription_repository, self._referrer_lookup
+            promo,
+            actor,
+            self._subscription_repository,
+            self._referrer_lookup,
+            self._transaction_repository,
         )
         if promo.reward_type not in PLAN_LIMITED_REWARDS:
             return []

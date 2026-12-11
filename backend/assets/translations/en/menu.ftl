@@ -695,6 +695,7 @@ ntf-requirements =
     .channel-not-found = ⚠️ We can't see your subscription yet. Subscribe and try again.
     .trial-paused = You left our channel, so your trial is paused. Subscribe again to continue.
     .trial-resumed = You're back in our channel, so your trial is running again.
+    .trial-revoked = You left our channel, so your trial was revoked. Rejoining the channel will not restore it.
 
 btn-requirements =
     .subscribe = Subscribe

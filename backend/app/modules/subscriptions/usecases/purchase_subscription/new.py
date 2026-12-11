@@ -1,8 +1,10 @@
 from contextlib import suppress
 from datetime import datetime
+from typing import Optional
 
 from loguru import logger
 from remnapy import RemnawaveSDK
+from remnapy.exceptions import NotFoundError as RemnawaveNotFoundError
 
 from app.core.actor import Actor
 from app.core.config import AppConfig
@@ -82,8 +84,9 @@ class NewPurchase:
                 raise NotFoundError(
                     f"User '{data.user_id}' not found", code=ErrorCode.USER_NOT_FOUND
                 )
-        if active_trial is not None:
-            return await self._upgrade_trial_in_place(actor, data, active_trial)
+        upgraded = await self._upgrade_or_create_fresh(actor, data, active_trial)
+        if upgraded is not None:
+            return upgraded
 
         # Unlocked pre-check so a purchase that's deterministically over the cap
         # never mints a panel user; the locked re-check below closes the race.
@@ -143,6 +146,34 @@ class NewPurchase:
             f"{actor.log} Purchased subscription '{subscription.id}' (plan '{plan.plan_id}', NEW)"
         )
         return subscription
+
+    async def _upgrade_or_create_fresh(
+        self, actor: Actor, data: PurchaseSubscriptionDto, trial: Optional[SubscriptionDto]
+    ) -> Optional[SubscriptionDto]:
+        if trial is None:
+            return None
+        try:
+            return await self._upgrade_trial_in_place(actor, data, trial)
+        except (RemnawaveNotFoundError, SupersededError) as error:
+            if (
+                isinstance(error, SupersededError)
+                and error.code is not ErrorCode.PURCHASE_SUPERSEDED
+            ):
+                raise
+            async with self._uow:
+                current = await self._subscription_repository.get_by_id_for_update(trial.id)
+                owner = await self._subscription_repository.find_by_remnawave_user_id(
+                    trial.remnawave_user_id
+                )
+                if (
+                    current.user_id != data.user_id
+                    or current.status is not SubscriptionStatus.DELETED
+                    or owner is None
+                    or owner.status is not SubscriptionStatus.DELETED
+                ):
+                    raise
+            # the trial was revoked, rather than replaced by another purchase
+            return None
 
     async def _disable_retired_trials(
         self, actor: Actor, trials: list[SubscriptionDto], subscription: SubscriptionDto
@@ -204,6 +235,7 @@ class NewPurchase:
                 if (
                     locked_trial.addon_entitlements != trial.addon_entitlements
                     or locked_trial.disabled_by_expiry != trial.disabled_by_expiry
+                    or locked_trial.paused_by_channel_leave != trial.paused_by_channel_leave
                 ):
                     # an addon grant pushed the trial's limits over this plan's meanwhile, or
                     # the expiry rule switched it off; both hold this lock while they write

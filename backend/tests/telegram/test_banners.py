@@ -42,6 +42,27 @@ async def test_get_banner_media_returns_none_when_not_found(
     assert media is None
 
 
+async def test_get_banner_media_skips_a_banner_whose_file_is_missing(
+    banner_repository: BannerRepository, config: AppConfig, uow: UnitOfWork, tmp_path: Path
+) -> None:
+    cfg = _config(config, tmp_path)
+    await banner_repository.upsert(
+        UploadBannerDto(
+            name="menu", locale=Locale.RU, content_type="image/png", extension="png", size_bytes=8
+        )
+    )
+
+    media = await get_banner_media(
+        GetBannerForDisplayUseCase(
+            banner_repository, TranslationRepository(banner_repository.session), uow
+        ),
+        cfg,
+        USER,
+        "menu",
+    )
+    assert media is None
+
+
 @pytest.mark.parametrize(
     ("content_type", "extension", "expected"),
     [
@@ -128,6 +149,7 @@ async def _wrapped(banner_name: Optional[str], text: str, tmp_path: Path) -> dic
     cache.get_window = AsyncMock(return_value=MagicMock(banner_name=banner_name))
     banner = MagicMock(locale=Locale.RU, extension="jpg", content_type="image/jpeg")
     banner.name = "default"
+    save_banner_file(tmp_path, "default", Locale.RU, "jpg", b"jpg")
     get_banner = AsyncMock(return_value=banner)
     getter = with_window_banner("subscriptions.list", _window_getter)
     return await getter.__dishka_orig_func__(  # type: ignore[attr-defined, no-any-return]

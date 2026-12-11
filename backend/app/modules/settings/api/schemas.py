@@ -410,6 +410,8 @@ class BotRequirementsResponse(ResponseModel):
     trial_channel_guard: bool
     trial_captcha_enabled: bool
     trial_captcha_mode: CaptchaMode
+    revoke_trial_on_channel_leave: bool
+    revoke_trial_on_bot_block: bool
 
 
 class UpdateBotRequirementsRequest(BaseModel):
@@ -419,6 +421,8 @@ class UpdateBotRequirementsRequest(BaseModel):
     trial_channel_guard: bool = False
     trial_captcha_enabled: Optional[bool] = None
     trial_captcha_mode: Optional[CaptchaMode] = None
+    revoke_trial_on_channel_leave: bool = False
+    revoke_trial_on_bot_block: bool = False
 
     @field_validator("channel_id", mode="before")
     @classmethod

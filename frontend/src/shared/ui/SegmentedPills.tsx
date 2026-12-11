@@ -33,7 +33,7 @@ export function SegmentedPills<T extends string | number>({
     <div
       className={`no-scrollbar relative isolate flex max-w-full shrink-0 gap-1 overflow-x-auto rounded-full ${
         panel ? "glass-panel h-12 p-1.5" : "border border-glass-border bg-white/[0.03] p-1 backdrop-blur-md"
-      } ${stretch ? "w-full" : ""}`}
+      } ${stretch ? "w-full" : ""} ${disabled ? "opacity-50" : ""}`}
     >
       <ActivePill activeIndex={options.findIndex((option) => option.value === value)} />
       {options.map((option) => (
@@ -43,7 +43,7 @@ export function SegmentedPills<T extends string | number>({
           data-tab
           disabled={disabled}
           onClick={() => onChange(option.value)}
-          className={`group relative whitespace-nowrap rounded-full disabled:cursor-not-allowed disabled:opacity-50 ${stretch ? "flex-1" : "shrink-0"}`}
+          className={`group relative whitespace-nowrap rounded-full disabled:cursor-not-allowed ${stretch ? "flex-1" : "shrink-0"}`}
         >
           {value !== option.value && <span className={TAB_HOVER_CLASS} />}
           <span

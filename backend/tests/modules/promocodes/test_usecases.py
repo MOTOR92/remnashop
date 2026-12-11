@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import timedelta
 from decimal import Decimal
 from typing import Optional
@@ -478,6 +479,7 @@ def _activate_use_case(
         PlanRepository(promocode_repository.session),
         make_eligibility(promocode_repository.session),
         ReferralRepository(promocode_repository.session),
+        TransactionRepository(promocode_repository.session),
         user_repository,
         purchase_use_case,
         uow,
@@ -1961,3 +1963,80 @@ async def test_list_promocode_activated_users_hides_staff_without_admins_manage(
 
     assert ([u.user_id for u in hidden], hidden_total) == ([customer.id], 1)
     assert shown_total == 2 and {u.user_id for u in shown} == {customer.id, staff.id}
+
+
+async def _one_purchase_actor(
+    promocode_repository: PromocodeRepository,
+    user_repository: UserRepository,
+    *,
+    paid: int,
+    others: tuple[str, ...] = (),
+) -> UserDto:
+    actor = await user_repository.create(
+        CreateUserDto(name="buyer", telegram_id=uuid4().int % 10**9)
+    )
+    orders = TransactionRepository(promocode_repository.session)
+    for _ in range(paid):
+        order = await orders.create(_order(actor.id, promocode_id=None, final_price="400"))
+        await orders.mark_status(order.id, TransactionStatus.PAID)
+    for kind in others:
+        data = _order(actor.id, promocode_id=None, final_price="0" if kind == "free" else "400")
+        if kind == "test":
+            data = replace(data, is_test=True)
+        order = await orders.create(data)
+        if kind == "refunded":
+            await orders.mark_status(order.id, TransactionStatus.REFUNDED)
+        elif kind != "pending":
+            await orders.mark_status(order.id, TransactionStatus.PAID)
+    return actor
+
+
+@pytest.mark.parametrize(
+    ("paid", "others", "allowed"),
+    [
+        (0, (), False),
+        (1, (), True),
+        (2, (), False),
+        # not purchases: unpaid, refunded, free and test orders
+        (1, ("pending", "refunded", "free", "test"), True),
+        (0, ("pending", "refunded", "free", "test"), False),
+        (2, ("refunded",), False),
+    ],
+)
+async def test_activate_one_purchase_availability_counts_paid_orders(
+    promocode_repository: PromocodeRepository,
+    subscription_repository: SubscriptionRepository,
+    user_repository: UserRepository,
+    remnawave_sdk,
+    uow,
+    event_publisher,
+    paid: int,
+    others: tuple[str, ...],
+    allowed: bool,
+) -> None:
+    actor = await _one_purchase_actor(
+        promocode_repository, user_repository, paid=paid, others=others
+    )
+    await promocode_repository.create(
+        CreatePromocodeDto(
+            code="ONEBUY",
+            reward_type=PromocodeRewardType.PERSONAL_DISCOUNT,
+            reward=10,
+            availability=PromocodeAvailability.ONE_PURCHASE,
+        )
+    )
+    use_case = _activate_use_case(
+        promocode_repository,
+        subscription_repository,
+        user_repository,
+        remnawave_sdk,
+        uow,
+        event_publisher,
+    )
+
+    if allowed:
+        await use_case(actor, ActivatePromocodeDto(code="ONEBUY"))
+        return
+    with pytest.raises(ValidationError) as refused:
+        await use_case(actor, ActivatePromocodeDto(code="ONEBUY"))
+    assert refused.value.code is ErrorCode.PROMOCODE_ONE_PURCHASE_ONLY

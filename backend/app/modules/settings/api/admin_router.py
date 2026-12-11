@@ -192,6 +192,8 @@ async def update_bot_requirements(
             trial_channel_guard=payload.trial_channel_guard,
             trial_captcha_enabled=payload.trial_captcha_enabled,
             trial_captcha_mode=payload.trial_captcha_mode,
+            revoke_trial_on_channel_leave=payload.revoke_trial_on_channel_leave,
+            revoke_trial_on_bot_block=payload.revoke_trial_on_bot_block,
         ),
     )
     return BotRequirementsResponse.model_validate(settings, from_attributes=True)

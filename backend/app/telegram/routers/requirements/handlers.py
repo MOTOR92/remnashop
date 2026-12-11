@@ -13,7 +13,11 @@ from app.modules.settings import (
     GetBotRequirementsUseCase,
     ReportBotStatusUseCase,
 )
-from app.modules.subscriptions import ApplyChannelMembershipUseCase, ChannelMembershipDto
+from app.modules.subscriptions import (
+    ApplyChannelMembershipUseCase,
+    ChannelMembershipAction,
+    ChannelMembershipDto,
+)
 from app.modules.users import UserDto
 from app.telegram.i18n import get_translator
 from app.telegram.legal_gate import gate_message_key
@@ -128,13 +132,20 @@ async def _on_membership(
     telegram_id = update.new_chat_member.user.id
     # the gate must not trust a cached "member" after a leave
     await redis.delete(channel_member_key(update.chat.id, telegram_id))
-    user = await apply_channel_membership.system(
+    result = await apply_channel_membership.system(
         ChannelMembershipDto(telegram_id=telegram_id, chat_id=update.chat.id, joined=joined)
     )
-    if user is None:
+    if result is None:
         return
-    runner = get_translator(i18n, user)
-    if joined:
+    runner = get_translator(i18n, result.user)
+    if result.action is ChannelMembershipAction.REVOKED:
+        await bot.send_message(
+            telegram_id,
+            plain_to_html(runner.get("ntf-requirements.trial-revoked")),
+            parse_mode=ParseMode.HTML,
+        )
+        return
+    if result.action is ChannelMembershipAction.RESUMED:
         await bot.send_message(
             telegram_id,
             plain_to_html(runner.get("ntf-requirements.trial-resumed")),

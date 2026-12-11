@@ -14,6 +14,7 @@ from app.modules.promocodes.availability import (
 from app.modules.promocodes.dto import PromocodeDto, ValidatePromocodeDto
 from app.modules.promocodes.repository import PromocodeRepository
 from app.modules.subscriptions import PurchaseEligibility, ReferrerLookup, SubscriptionRepository
+from app.modules.transactions import TransactionRepository
 from app.modules.users import UserDto
 
 
@@ -27,6 +28,7 @@ class ValidatePromocodeUseCase(UseCase[ValidatePromocodeDto, PromocodeDto, UserD
         plan_repository: PlanRepository,
         eligibility: PurchaseEligibility,
         referrer_lookup: ReferrerLookup,
+        transaction_repository: TransactionRepository,
         uow: UnitOfWork,
     ) -> None:
         self._promocode_repository = promocode_repository
@@ -34,6 +36,7 @@ class ValidatePromocodeUseCase(UseCase[ValidatePromocodeDto, PromocodeDto, UserD
         self._plan_repository = plan_repository
         self._eligibility = eligibility
         self._referrer_lookup = referrer_lookup
+        self._transaction_repository = transaction_repository
         self._uow = uow
 
     async def _execute(self, actor: UserDto, data: ValidatePromocodeDto) -> PromocodeDto:
@@ -59,7 +62,11 @@ class ValidatePromocodeUseCase(UseCase[ValidatePromocodeDto, PromocodeDto, UserD
                     )
 
         await assert_available_to(
-            promo, actor, self._subscription_repository, self._referrer_lookup
+            promo,
+            actor,
+            self._subscription_repository,
+            self._referrer_lookup,
+            self._transaction_repository,
         )
         assert_discount_improves(promo, actor)
         if promo.reward_type is PromocodeRewardType.SUBSCRIPTION:

@@ -27,6 +27,7 @@ from app.core.utils.time import datetime_now
 from app.modules.plans import PlanDto
 from app.modules.subscriptions.events import PanelSyncDirection, StatusSyncSource
 from app.modules.subscriptions.unlimited import is_unlimited_expiry
+from app.modules.users import UserDto
 
 # what a row the panel expired may still say when the expiry webhook was lost
 LIVE_STATUSES: Final[frozenset[SubscriptionStatus]] = frozenset(
@@ -808,3 +809,15 @@ class ChannelMembershipDto:
     telegram_id: int
     chat_id: int
     joined: bool
+
+
+class ChannelMembershipAction(UpperStrEnum):
+    PAUSED = auto()
+    RESUMED = auto()
+    REVOKED = auto()
+
+
+@dataclass(frozen=True, kw_only=True)
+class ChannelMembershipResultDto:
+    user: UserDto
+    action: ChannelMembershipAction

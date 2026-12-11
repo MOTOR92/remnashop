@@ -5,7 +5,7 @@ from app.core.constants import DEFAULT_BANNER_NAME
 from app.core.enums import Locale
 from app.modules.banners.repository import BannerRepository
 from app.modules.banners.seed import ensure_default_banner_seeded, restore_default_banner
-from app.modules.banners.storage import banner_path
+from app.modules.banners.storage import banner_path, save_banner_file
 
 
 async def test_seeding_writes_the_shipped_picture(
@@ -31,8 +31,22 @@ async def test_seeding_leaves_an_uploaded_banner_alone(
             update={"size_bytes": 1, "content_type": "image/gif", "extension": "gif"}
         )
     )
+    save_banner_file(tmp_path, DEFAULT_BANNER_NAME, Locale.EN, "gif", b"gif")
     await ensure_default_banner_seeded(banner_repository, config, Locale.EN)
 
     banner = await banner_repository.get(DEFAULT_BANNER_NAME, Locale.EN)
     assert banner is not None
     assert banner.extension == replaced.extension
+
+
+async def test_seeding_brings_back_a_lost_file(
+    banner_repository: BannerRepository, config: AppConfig, tmp_path: Path
+) -> None:
+    config = config.model_copy(update={"media_dir": tmp_path})
+    await restore_default_banner(banner_repository, config, Locale.EN)
+    path = banner_path(tmp_path, DEFAULT_BANNER_NAME, Locale.EN, "png")
+    path.unlink()
+
+    await ensure_default_banner_seeded(banner_repository, config, Locale.EN)
+
+    assert path.exists()

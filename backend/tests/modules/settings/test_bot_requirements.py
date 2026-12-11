@@ -173,3 +173,19 @@ async def test_trial_captcha_setting_independent_and_preserved(
     disabled = await use_case(_OWNER, _requirements(trial_captcha_enabled=False))
     assert disabled.trial_captcha_enabled is False
     assert disabled.trial_captcha_mode == CaptchaMode.ALWAYS
+
+
+async def test_trial_revocation_settings_are_opt_in_and_replaced_on_save(
+    use_case: UpdateBotRequirementsUseCase,
+    settings_repository: SettingsRepository,
+    uow: UnitOfWork,
+) -> None:
+    async with uow:
+        defaults = await settings_repository.get_bot_requirements()
+    assert not defaults.revoke_trial_on_channel_leave and not defaults.revoke_trial_on_bot_block
+    enabled = await use_case(
+        _OWNER, _requirements(revoke_trial_on_channel_leave=True, revoke_trial_on_bot_block=True)
+    )
+    assert enabled.revoke_trial_on_channel_leave and enabled.revoke_trial_on_bot_block
+    replaced = await use_case(_OWNER, _requirements())
+    assert not replaced.revoke_trial_on_channel_leave and not replaced.revoke_trial_on_bot_block

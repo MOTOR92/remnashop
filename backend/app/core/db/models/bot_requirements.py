@@ -21,3 +21,7 @@ class BotRequirements(BaseSql, TimestampMixin):
     trial_captcha_mode: Mapped[CaptchaMode] = mapped_column(
         default=CaptchaMode.SURGE, server_default="SURGE"
     )
+    revoke_trial_on_channel_leave: Mapped[bool] = mapped_column(
+        default=False, server_default="false"
+    )
+    revoke_trial_on_bot_block: Mapped[bool] = mapped_column(default=False, server_default="false")

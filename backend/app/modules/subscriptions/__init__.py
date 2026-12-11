@@ -5,6 +5,7 @@ from app.modules.subscriptions.dto import (
     ActivateTrialDto,
     CatalogDurationDto,
     CatalogPlanDto,
+    ChannelMembershipAction,
     ChannelMembershipDto,
     DeleteDeviceDto,
     DeviceDto,
@@ -90,6 +91,7 @@ from app.modules.subscriptions.usecases import (
     PurchaseSubscriptionUseCase,
     ReissueSubscriptionUseCase,
     RenameDeviceUseCase,
+    RevokeBlockedTrialUseCase,
 )
 
 __all__ = [
@@ -105,6 +107,7 @@ __all__ = [
     "CatalogDurationDto",
     "CatalogPlanDto",
     "ChangeCreditCalculator",
+    "ChannelMembershipAction",
     "ChannelMembershipDto",
     "DeleteAllDevicesUseCase",
     "DeleteDeviceDto",
@@ -143,6 +146,7 @@ __all__ = [
     "ReissueSubscriptionUseCase",
     "RenameDeviceDto",
     "RenameDeviceUseCase",
+    "RevokeBlockedTrialUseCase",
     "RollbackPreviewDto",
     "SubscriptionAddOnGrantedEvent",
     "SubscriptionChangedEvent",

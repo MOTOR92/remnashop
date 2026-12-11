@@ -69,6 +69,8 @@ from app.modules.subscriptions.idempotency_repository import PurchaseIdempotency
 from app.modules.subscriptions.lifecycle import SubscriptionLifecycleService
 from app.modules.subscriptions.panel import restore
 from app.modules.subscriptions.repository import SubscriptionRepository
+from app.modules.subscriptions.revoker import PanelSubscriptionRevoker
+from app.modules.subscriptions.trial_revocation import TrialRevocationService
 from app.modules.subscriptions.usecases import (
     FulfillPurchaseUseCase,
     GrantAddOnUseCase,
@@ -4798,3 +4800,57 @@ async def test_an_admin_grant_to_a_replaced_row_is_refused(
             ),
         )
     assert error.value.code is ErrorCode.SUBSCRIPTION_DELETED
+
+
+@pytest.mark.parametrize("revoke_before_update", [True, False])
+async def test_paid_upgrade_provisions_fresh_identity_when_trial_revocation_wins(
+    plan_repository: PlanRepository,
+    subscription_repository: SubscriptionRepository,
+    user_repository: UserRepository,
+    remnawave_sdk: RemnawaveSDK,
+    remnawave_store: FakeUserStore,
+    uow: UnitOfWork,
+    event_publisher: EventPublisher,
+    monkeypatch: pytest.MonkeyPatch,
+    idempotency_repository: PurchaseIdempotencyRepository,
+    revoke_before_update: bool,
+) -> None:
+    buyer = await _create_buyer(user_repository, 4410)
+    use_case = _purchase_use_case(
+        subscription_repository, remnawave_sdk, uow, event_publisher, idempotency_repository
+    )
+    trial_plan = await _create_plan(plan_repository, "revoke-race-trial")
+    paid_plan = await _create_plan(plan_repository, "revoke-race-paid")
+    trial = await use_case(buyer, _buy(buyer, trial_plan, is_trial=True))
+    revoke = TrialRevocationService(
+        subscription_repository,
+        CreditSegmentRepository(subscription_repository.session),
+        PanelSubscriptionRevoker(subscription_repository, remnawave_sdk),
+        event_publisher,
+        uow,
+    )
+    original = remnawave_sdk.users.update_user
+    called = False
+
+    async def racing_update(dto: Any) -> Any:
+        nonlocal called
+        if called:
+            return await original(dto)
+        called = True
+        if revoke_before_update:
+            assert await revoke.revoke(buyer, buyer)
+            return await original(dto)
+        result = await original(dto)
+        assert await revoke.revoke(buyer, buyer)
+        return result
+
+    monkeypatch.setattr(remnawave_sdk.users, "update_user", racing_update)
+    paid = await use_case(buyer, _buy(buyer, paid_plan))
+    assert paid.remnawave_user_id != trial.remnawave_user_id
+    assert not paid.is_trial and paid.status is SubscriptionStatus.ACTIVE
+    assert paid.plan_snapshot.price_paid == Decimal("300.00")
+    assert trial.remnawave_user_id not in remnawave_store
+    assert paid.remnawave_user_id in remnawave_store
+    assert not await revoke.revoke(buyer, buyer)
+    assert (await subscription_repository.get_by_id(trial.id)).status is SubscriptionStatus.DELETED
+    assert (await subscription_repository.get_by_id(paid.id)).status is SubscriptionStatus.ACTIVE

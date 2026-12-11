@@ -83,6 +83,14 @@ export function TabsSection() {
           options={DEMO_TABS.map((tab) => ({ value: tab, label: label(tab) }))}
         />
       </Specimen>
+      <Specimen name="SegmentedPills disabled" usage={k("u.segmentedDisabled")}>
+        <SegmentedPills
+          value={segment}
+          onChange={setSegment}
+          disabled
+          options={DEMO_TABS.map((tab) => ({ value: tab, label: label(tab) }))}
+        />
+      </Specimen>
       <Specimen name="PillTabs" usage={k("u.pillTabs")} stage="stretch">
         <PillTabs
           items={DEMO_TABS.map((tab) => ({ key: tab, label: label(tab) }))}

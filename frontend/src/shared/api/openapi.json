@@ -3012,6 +3012,14 @@
             ],
             "title": "Channel Url"
           },
+          "revoke_trial_on_bot_block": {
+            "title": "Revoke Trial On Bot Block",
+            "type": "boolean"
+          },
+          "revoke_trial_on_channel_leave": {
+            "title": "Revoke Trial On Channel Leave",
+            "type": "boolean"
+          },
           "trial_captcha_enabled": {
             "title": "Trial Captcha Enabled",
             "type": "boolean"
@@ -3030,7 +3038,9 @@
           "channel_url",
           "trial_channel_guard",
           "trial_captcha_enabled",
-          "trial_captcha_mode"
+          "trial_captcha_mode",
+          "revoke_trial_on_channel_leave",
+          "revoke_trial_on_bot_block"
         ],
         "title": "BotRequirementsResponse",
         "type": "object"
@@ -8174,6 +8184,7 @@
           "PROMOCODE_NEW_USERS_ONLY",
           "PROMOCODE_NOT_AVAILABLE",
           "PROMOCODE_NOT_FOUND",
+          "PROMOCODE_ONE_PURCHASE_ONLY",
           "PROMOCODE_PLAN_NOT_ALLOWED",
           "PROMOCODE_PLANS_NOT_APPLICABLE",
           "PROMOCODE_REWARD_ADDON_REQUIRED",
@@ -14493,7 +14504,8 @@
           "NEW",
           "EXISTING",
           "INVITED",
-          "ALLOWED"
+          "ALLOWED",
+          "ONE_PURCHASE"
         ],
         "title": "PromocodeAvailability",
         "type": "string"
@@ -21532,6 +21544,16 @@
               }
             ],
             "title": "Channel Url"
+          },
+          "revoke_trial_on_bot_block": {
+            "default": false,
+            "title": "Revoke Trial On Bot Block",
+            "type": "boolean"
+          },
+          "revoke_trial_on_channel_leave": {
+            "default": false,
+            "title": "Revoke Trial On Channel Leave",
+            "type": "boolean"
           },
           "trial_captcha_enabled": {
             "anyOf": [

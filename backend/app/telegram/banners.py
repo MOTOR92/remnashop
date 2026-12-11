@@ -5,6 +5,7 @@ from aiogram_dialog import DialogManager
 from aiogram_dialog.api.entities import MediaAttachment
 from dishka import FromDishka
 from dishka.integrations.aiogram_dialog import inject
+from loguru import logger
 
 from app.core.config import AppConfig
 from app.core.constants import USER_KEY
@@ -27,6 +28,10 @@ async def get_banner_media(
         return None
 
     path = banner_path(config.media_dir, banner.name, banner.locale, banner.extension)
+    if not path.exists():
+        # Telegram would refuse the whole window over a missing picture
+        logger.warning(f"Banner file '{path}' is missing, showing the window without it")
+        return None
     meta = video_meta(path) if banner.content_type == "video/mp4" else None
     if meta is not None:
         # without them Telegram shows the animation as a square until a client downloads it

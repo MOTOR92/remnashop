@@ -6,7 +6,7 @@ from app.core.constants import ASSETS_DIR, DEFAULT_BANNER_NAME
 from app.core.enums import Locale
 from app.modules.banners.dto import BannerDto, UploadBannerDto
 from app.modules.banners.repository import BannerRepository
-from app.modules.banners.storage import save_banner_file
+from app.modules.banners.storage import banner_path, save_banner_file
 
 _SOURCE: Final[Path] = ASSETS_DIR / "banners" / "default.png"
 _CONTENT_TYPE: Final[str] = "image/png"
@@ -18,7 +18,12 @@ async def ensure_default_banner_seeded(
 ) -> None:
     # Only the default locale: find_banner_for_display already falls back to it, so one
     # row covers every language until an admin uploads a localized replacement.
-    if await banner_repository.get(DEFAULT_BANNER_NAME, default_locale) is not None:
+    banner = await banner_repository.get(DEFAULT_BANNER_NAME, default_locale)
+    # a row without its file: the database moved to a new host without the media volume
+    if (
+        banner is not None
+        and banner_path(config.media_dir, banner.name, banner.locale, banner.extension).exists()
+    ):
         return
     await restore_default_banner(banner_repository, config, default_locale)
 

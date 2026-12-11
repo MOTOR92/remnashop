@@ -1,5 +1,5 @@
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 from app.modules.users import SetBotBlockedDto
 from app.telegram.routers.bot_member.handlers import on_bot_blocked, on_bot_unblocked
@@ -24,9 +24,11 @@ def _update(telegram_id: int) -> Any:
 async def test_kick_and_return_toggle_the_flag() -> None:
     use_case = _SetBotBlocked()
 
-    await on_bot_blocked(_update(51), use_case)  # type: ignore[arg-type]
+    revoke = MagicMock(system=AsyncMock())
+    await on_bot_blocked(_update(51), use_case, revoke)  # type: ignore[arg-type]
     await on_bot_unblocked(_update(51), use_case)  # type: ignore[arg-type]
 
+    revoke.system.assert_awaited_once_with(51)
     assert use_case.calls == [
         SetBotBlockedDto(telegram_id=51, blocked=True),
         SetBotBlockedDto(telegram_id=51, blocked=False),
