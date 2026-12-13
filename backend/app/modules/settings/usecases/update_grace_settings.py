@@ -39,6 +39,15 @@ class UpdateGraceSettingsUseCase(UseCase[UpdateGraceSettingsDto, GraceSettingsDt
         async with self._uow:
             before = await self._settings_repository.get_grace_settings()
             settings = await self._settings_repository.update_grace_settings(data)
+            if settings.traffic_grace_enabled and (
+                not settings.internal_squads
+                or settings.traffic_limit_mb <= 0
+                or settings.duration_days <= 0
+            ):
+                raise ValidationError(
+                    "Traffic grace requires reserve squads, finite positive traffic and duration",
+                    code=ErrorCode.GRACE_SETTINGS_INVALID,
+                )
             # checked on the result: a request may send one of the two days alone
             if not (
                 1 <= settings.expiry_disable_after_days <= EXPIRY_DISABLE_MAX_DAYS

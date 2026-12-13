@@ -277,6 +277,67 @@ async def test_paid_renewal_in_grace_counts_from_original_expiry(
     _assert_plan_config(remnawave_store, 95_001, _PLAN_SQUAD, "PLAN")
 
 
+async def test_limited_renewal_keeps_paid_time_and_consumed_counter_without_reset(
+    subscription_repository: SubscriptionRepository,
+    user_repository: UserRepository,
+    settings_repository: SettingsRepository,
+    plan_repository: PlanRepository,
+    remnawave_sdk: RemnawaveSDK,
+    remnawave_store: FakeUserStore,
+    uow: UnitOfWork,
+    event_publisher: EventPublisher,
+) -> None:
+    plan = await _plan(plan_repository, _PLAN_SQUAD, "PLAN")
+    panel_id = 95_303
+    target = await _in_grace(
+        subscription_repository,
+        user_repository,
+        settings_repository,
+        remnawave_store,
+        plan,
+        panel_id,
+        expired_ago=timedelta(days=-10),
+    )
+    assert target.grace_until is not None
+    used = 100 * GB_TO_BYTES
+    now = datetime_now()
+    lifecycle = SubscriptionLifecycleService(
+        subscription_repository, CreditSegmentRepository(subscription_repository.session)
+    )
+    await lifecycle.sync_status(target.id, SubscriptionStatus.LIMITED)
+    await subscription_repository.claim_traffic_grace(
+        target.id,
+        until=target.grace_until,
+        claimed_at=now,
+        limit_bytes=used + 512 * MB_TO_BYTES,
+        paid_limit_bytes=used,
+        budget_mb=512,
+        squads=[_GRACE_SQUAD],
+        external_squad=None,
+        tag="GRACE",
+    )
+    panel = remnawave_store[panel_id]
+    panel["trafficLimitBytes"] = used + 512 * MB_TO_BYTES
+    panel["userTraffic"]["usedTrafficBytes"] = used
+    use_case = _purchase(subscription_repository, remnawave_sdk, uow, event_publisher)
+    renewal = replace(_paid_renewal(target, plan), reset_traffic=False)
+    buyer = await _buyer(user_repository, target)
+    await use_case(buyer, renewal)
+    await use_case(buyer, renewal)
+
+    renewed = await subscription_repository.get_by_id(target.id)
+    expected = truncate_to_ms(expiry_after(target.expire_at, 30, exact_days=False))
+    assert renewed.expire_at == _panel_expire_at(remnawave_store, panel_id) == expected
+    assert renewed.status is SubscriptionStatus.LIMITED
+    assert renewed.grace_until is None
+    assert renewed.limited_grace_limit_bytes is None
+    assert renewed.traffic_grace_claimed_at == now
+    assert panel["status"] == "LIMITED"
+    assert panel["lastTrafficResetAt"] is None
+    assert panel["userTraffic"]["usedTrafficBytes"] == used
+    _assert_plan_config(remnawave_store, panel_id, _PLAN_SQUAD, "PLAN")
+
+
 async def test_long_grace_renewal_counts_from_now(
     subscription_repository: SubscriptionRepository,
     user_repository: UserRepository,

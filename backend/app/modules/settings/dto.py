@@ -122,6 +122,7 @@ class ShopTimezoneDto:
 
 class GraceSettingsDto(BaseDto, TimestampMixin):
     enabled: bool = False
+    traffic_grace_enabled: bool = False
     internal_squads: list[UUID] = Field(default_factory=list)
     external_squad: Optional[UUID] = None
     traffic_limit_mb: int = 0
@@ -178,6 +179,7 @@ class UpdateShopSettingsDto:
 class UpdateGraceSettingsDto:
     # None in external_squad and tag clears them; fields_set says which fields the caller sent.
     enabled: Optional[bool] = None
+    traffic_grace_enabled: Optional[bool] = None
     internal_squads: Optional[list[UUID]] = None
     external_squad: Optional[UUID] = None
     traffic_limit_mb: Optional[int] = None

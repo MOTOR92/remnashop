@@ -77,6 +77,11 @@ def customer_url(event_type: str, subscription_id: Optional[int], args: Mapping[
     if event_type in _SUBSCRIPTION and subscription_id is not None:
         return f"/?sub={subscription_id}"
     if event_type in _RENEW and subscription_id is not None:
+        if (
+            event_type == SubscriptionGraceStartedEvent.__name__
+            and args.get("grace_reason") == "LIMITED"
+        ):
+            return f"/?sub={subscription_id}"
         # a traffic warning with no renewal to offer opens the subscription itself
         if args.get("can_renew") == "no" and args.get("is_trial") != "yes":
             return f"/?sub={subscription_id}"

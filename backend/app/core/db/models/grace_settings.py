@@ -19,6 +19,7 @@ class GraceSettings(BaseSql, TimestampMixin):
     id: Mapped[int] = mapped_column(primary_key=True)
 
     enabled: Mapped[bool] = mapped_column(default=False, server_default="false")
+    traffic_grace_enabled: Mapped[bool] = mapped_column(default=False, server_default="false")
     internal_squads: Mapped[list[UUID]] = mapped_column(default=list, server_default="{}")
     external_squad: Mapped[Optional[UUID]]
     traffic_limit_mb: Mapped[int] = mapped_column(default=0, server_default="0")

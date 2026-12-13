@@ -1,6 +1,7 @@
 import datetime
 from datetime import timedelta, timezone
 from typing import AsyncIterator
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -90,6 +91,7 @@ async def test_defaults_when_no_row(settings_repository: SettingsRepository) -> 
     settings = await settings_repository.get_grace_settings()
 
     assert settings.enabled is False
+    assert settings.traffic_grace_enabled is False
     assert settings.traffic_limit_mb == 0
     # switching grace on alone must not hand out indefinite grace
     assert settings.duration_days == 3
@@ -135,6 +137,33 @@ async def test_update_persists_and_publishes_changed_fields(
         "enabled",
         "traffic_limit_mb",
     ]
+
+
+async def test_limited_grace_needs_a_finite_reserve_and_squads(
+    client: httpx.AsyncClient, owner_headers: dict[str, str]
+) -> None:
+    response = await client.patch(
+        _URL,
+        json={
+            "enabled": True,
+            "traffic_grace_enabled": True,
+            "internal_squads": [str(uuid4())],
+            "traffic_limit_mb": 256,
+            "duration_days": 2,
+        },
+        headers=owner_headers,
+    )
+    assert response.status_code == 200
+    assert response.json()["traffic_grace_enabled"] is True
+    for edit in ({"internal_squads": []}, {"duration_days": 0}, {"traffic_limit_mb": 0}):
+        response = await client.patch(_URL, json=edit, headers=owner_headers)
+        assert response.status_code == 400
+        assert response.json()["code"] == "GRACE_SETTINGS_INVALID"
+    saved = (await client.get(_URL, headers=owner_headers)).json()
+    assert saved["traffic_grace_enabled"] is True
+    assert saved["internal_squads"]
+    assert saved["duration_days"] == 2
+    assert saved["traffic_limit_mb"] == 256
 
 
 @pytest.mark.parametrize("field", ["traffic_limit_mb", "duration_days"])

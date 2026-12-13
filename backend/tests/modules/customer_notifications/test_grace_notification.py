@@ -44,6 +44,22 @@ async def test_subscriber_carries_the_date_and_traffic() -> None:
     assert kwargs["args"] == {"grace_until": "2026-12-05T00:00:00+00:00", "traffic_limit_mb": 2048}
 
 
+async def test_traffic_grace_opens_the_subscription_without_an_expiry_notice() -> None:
+    event = SubscriptionGraceStartedEvent(
+        user=_event(_UNLIMITED).user,
+        subscription_id=3,
+        grace_until="2026-12-05T00:00:00+00:00",
+        traffic_limit_mb=512,
+        reason="LIMITED",
+    )
+    args = (await _kiq_kwargs(event))["args"]
+    assert isinstance(args, dict)
+    assert args["grace_reason"] == "LIMITED"
+    assert customer_url(_EVENT, 3, args) == "/?sub=3"
+    assert "You've used up your traffic." in _render(Locale.EN, args)
+    assert "Ваш оплаченный трафик закончился." in _render(Locale.RU, args)
+
+
 def test_date_args_are_written_as_the_shops_day() -> None:
     moscow = ZoneInfo("Europe/Moscow")
     # 22:00 UTC on the 4th is already the 5th in Moscow

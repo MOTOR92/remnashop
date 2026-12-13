@@ -9368,6 +9368,11 @@
             ],
             "title": "Tag"
           },
+          "traffic_grace_enabled": {
+            "default": false,
+            "title": "Traffic Grace Enabled",
+            "type": "boolean"
+          },
           "traffic_limit_mb": {
             "title": "Traffic Limit Mb",
             "type": "integer"
@@ -9378,6 +9383,7 @@
         },
         "required": [
           "enabled",
+          "traffic_grace_enabled",
           "internal_squads",
           "external_squad",
           "traffic_limit_mb",
@@ -12008,6 +12014,21 @@
             ],
             "title": "External Squad"
           },
+          "grace_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "EXPIRED",
+                  "LIMITED"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grace Reason"
+          },
           "grace_until": {
             "anyOf": [
               {
@@ -12117,6 +12138,7 @@
           "is_trial",
           "expire_at",
           "grace_until",
+          "grace_reason",
           "is_unlimited",
           "url",
           "effective_traffic_limit",
@@ -19254,6 +19276,21 @@
             ],
             "title": "First Connected At"
           },
+          "grace_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "EXPIRED",
+                  "LIMITED"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grace Reason"
+          },
           "grace_until": {
             "anyOf": [
               {
@@ -19397,6 +19434,7 @@
           "external_squad",
           "expire_at",
           "grace_until",
+          "grace_reason",
           "expiry_disabled_at",
           "is_unlimited",
           "created_at",
@@ -19514,6 +19552,21 @@
             ],
             "title": "First Connected At"
           },
+          "grace_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "EXPIRED",
+                  "LIMITED"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grace Reason"
+          },
           "grace_until": {
             "anyOf": [
               {
@@ -19622,6 +19675,7 @@
           "external_squad",
           "expire_at",
           "grace_until",
+          "grace_reason",
           "expiry_disabled_at",
           "is_unlimited",
           "created_at",
@@ -19838,6 +19892,21 @@
             ],
             "title": "First Connected At"
           },
+          "grace_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "EXPIRED",
+                  "LIMITED"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grace Reason"
+          },
           "grace_until": {
             "anyOf": [
               {
@@ -19935,6 +20004,7 @@
           "external_squad",
           "expire_at",
           "grace_until",
+          "grace_reason",
           "expiry_disabled_at",
           "is_unlimited",
           "created_at",
@@ -22395,6 +22465,17 @@
               }
             ],
             "title": "Tag"
+          },
+          "traffic_grace_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Traffic Grace Enabled"
           },
           "traffic_limit_mb": {
             "anyOf": [

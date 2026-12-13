@@ -1733,8 +1733,10 @@
       "issuerUrlInvalid": "The issuer URL must start with https://."
     },
     "grace": {
+      "limitedLabel": "Reserve when traffic runs out",
+      "limitedHint": "A paid subscription gets one reserve until the next plan reset or expiry, whichever comes first. Choose separate squads and set a positive traffic allowance and duration.",
       "title": "Grace period",
-      "description": "Temporary access for a customer whose subscription has just ended",
+      "description": "Temporary access after a subscription expires or traffic runs out",
       "enabledHint": "When a subscription ends, the customer keeps access with the limits below instead of losing it at once.",
       "trafficLabel": "Traffic limit",
       "unit": {

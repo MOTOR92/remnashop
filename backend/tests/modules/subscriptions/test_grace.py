@@ -3,8 +3,11 @@ from decimal import Decimal
 from typing import Any, Optional
 from uuid import uuid4
 
+import pytest
 from remnapy.enums import TrafficLimitStrategy, UserStatus
+from remnapy.models import UserResponseDto
 
+from app.core.constants import GB_TO_BYTES, MB_TO_BYTES
 from app.core.enums import PlanType, SubscriptionStatus
 from app.modules.plans.dto import (
     CreatePlanDto,
@@ -22,9 +25,11 @@ from app.modules.subscriptions.grace import (
 )
 from app.modules.subscriptions.panel import grace_panel_update
 from app.modules.subscriptions.repository import SubscriptionRepository
+from app.modules.subscriptions.traffic_grace import build_claim
 from app.modules.subscriptions.unlimited import is_unlimited_expiry
 from app.modules.users.dto import CreateUserDto
 from app.modules.users.repository import UserRepository
+from tests.fakes.remnawave import _user_payload
 from tests.modules.subscriptions.factories import make_plan_snapshot, make_subscription_dto
 
 _NOW = datetime(2030, 6, 1, tzinfo=timezone.utc)
@@ -104,6 +109,52 @@ def test_grace_entry_refusals() -> None:
     )
     assert grace_entry_allowed(limited, plan, _settings(), _NOW) is False
     assert grace_entry_allowed(_expired(), None, _settings(), _NOW) is False
+
+
+@pytest.mark.parametrize(
+    ("strategy", "until"),
+    [
+        (TrafficLimitStrategy.DAY, "2030-02-28T00:00:00+00:00"),
+        (TrafficLimitStrategy.WEEK, "2030-03-04T00:00:00+00:00"),
+        (TrafficLimitStrategy.MONTH, "2030-03-01T00:00:00+00:00"),
+        (TrafficLimitStrategy.MONTH_ROLLING, "2030-02-28T00:00:00+00:00"),
+        (TrafficLimitStrategy.NO_RESET, "2030-03-09T17:18:00+00:00"),
+    ],
+)
+def test_traffic_grace_stops_at_the_native_reset(
+    strategy: TrafficLimitStrategy, until: str
+) -> None:
+    now = datetime(2030, 2, 27, 17, 18, tzinfo=timezone.utc)
+    expiry = now + timedelta(days=30)
+    payload = _user_payload(
+        user_id=1,
+        username="paid",
+        expire_at=expiry,
+        traffic_limit_bytes=100 * GB_TO_BYTES,
+        traffic_limit_strategy=strategy.value,
+        hwid_device_limit=3,
+    )
+    payload["status"] = "LIMITED"
+    payload["createdAt"] = "2030-01-31T12:23:00+00:00"
+    payload["userTraffic"]["usedTrafficBytes"] = 100 * GB_TO_BYTES
+    panel = UserResponseDto.model_validate(payload)
+    subscription = make_subscription_dto(
+        status=SubscriptionStatus.LIMITED,
+        url=panel.subscription_url,
+        expire_at=expiry,
+        traffic_limit_strategy=strategy,
+    )
+    settings = _settings(
+        traffic_grace_enabled=True,
+        duration_days=10,
+        traffic_limit_mb=512,
+        internal_squads=[uuid4()],
+    )
+    claim = build_claim(subscription, settings, panel, now, None)
+    assert claim is not None
+    assert claim.until == datetime.fromisoformat(until)
+    assert claim.limit_bytes == 100 * GB_TO_BYTES + 512 * MB_TO_BYTES
+    assert build_claim(subscription, settings, panel, now, now - timedelta(days=1)) is None
 
 
 def test_grace_until_for_days() -> None:

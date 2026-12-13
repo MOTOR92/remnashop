@@ -330,7 +330,9 @@ class RenewPurchase:
     ) -> None:
         if left_grace is not None:
             await self._push_out_of_grace(subscription, left_grace)
-        if revived:
+        if revived and not (
+            left_grace is not None and subscription.status is SubscriptionStatus.LIMITED
+        ):
             try:
                 await self._remnawave_sdk.users.update_user(
                     panel_update(id=subscription.remnawave_user_id, status=UserStatus.ACTIVE)
@@ -532,6 +534,14 @@ def _out_of_grace(
     """The config a renewal takes the panel back to from grace: the row's, with an
     order's plan tag, and the plan's terms only where they changed since the sale."""
     request = restore(target, left_grace=grace)
+    if target.grace_reason == "LIMITED" and target.expire_at > datetime_now():
+        request = request.model_copy(
+            update={
+                "status": UserStatus.DISABLED
+                if target.status is SubscriptionStatus.DISABLED
+                else UserStatus.LIMITED
+            }
+        )
     if not data.apply_current_plan:
         return request
     plan = data.plan_snapshot
@@ -551,6 +561,8 @@ def _grace_base(
     """What a renewal in grace counts from, and its anchor: a paid one from the real
     expiry, the grace days already used are not a gift; free days and a term that
     would still end in the past from today."""
+    if target.grace_reason == "LIMITED" and target.expire_at > datetime_now():
+        return target.expire_at, target.term_anchor_day
     if (
         data.price_paid > 0
         and expiry_after(

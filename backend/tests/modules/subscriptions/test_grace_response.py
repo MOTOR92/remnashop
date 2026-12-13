@@ -37,12 +37,26 @@ def test_both_responses_carry_grace_until() -> None:
 
     assert own.grace_until == until
     assert admin.grace_until == until
+    assert own.grace_reason == admin.grace_reason == "EXPIRED"
+
+
+def test_limited_response_exposes_reason_and_keeps_paid_expiry() -> None:
+    until = datetime_now() + timedelta(days=1)
+    dto = _dto(until).model_copy(
+        update={"expire_at": until + timedelta(days=10), "limited_grace_limit_bytes": 1000}
+    )
+    own = OwnSubscriptionResponse.from_dto(dto, secret="s", locale=Locale.EN)
+    admin = SubscriptionResponse.model_validate(dto, from_attributes=True)
+    assert own.grace_reason == admin.grace_reason == "LIMITED"
+    assert own.grace_until == admin.grace_until == until
+    assert own.expire_at == admin.expire_at == dto.expire_at
 
 
 def test_grace_until_is_empty_outside_grace() -> None:
     own = OwnSubscriptionResponse.from_dto(_dto(None), secret="s", locale=Locale.EN)
 
     assert own.grace_until is None
+    assert own.grace_reason is None
 
 
 def test_own_subscription_has_external_squad() -> None:

@@ -54,10 +54,16 @@ class SetSubscriptionEnabledUseCase(UseCase[SetSubscriptionEnabledDto, Subscript
 
         users = self._remnawave_sdk.users
         if data.enabled and subscription.grace_until is not None:
-            # real expiry is past: the panel goes back to the grace config, the row stays EXPIRED
-            expired = subscription.model_copy(update={"status": SubscriptionStatus.EXPIRED})
+            # The panel may be ACTIVE while the row keeps its commercial status.
+            status = (
+                SubscriptionStatus.LIMITED
+                if subscription.grace_reason == "LIMITED"
+                and subscription.expire_at > datetime_now()
+                else SubscriptionStatus.EXPIRED
+            )
+            expired = subscription.model_copy(update={"status": status})
             await users.update_user(restore(expired, grace=grace))
-            panel_status = SubscriptionStatus.EXPIRED.value
+            panel_status = status.value
         elif data.enabled:
             panel_status = (await users.enable_user(subscription.remnawave_user_id)).status
         else:

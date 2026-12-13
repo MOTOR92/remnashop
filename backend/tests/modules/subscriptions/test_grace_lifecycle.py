@@ -129,10 +129,11 @@ def grace(
     return _Grace(session, remnawave_sdk, uow, event_publisher, redis)
 
 
-async def _enable_grace(settings_repository: SettingsRepository) -> None:
+async def _enable_grace(settings_repository: SettingsRepository, *, limited: bool = False) -> None:
     await settings_repository.update_grace_settings(
         UpdateGraceSettingsDto(
             enabled=True,
+            traffic_grace_enabled=limited,
             internal_squads=[_GRACE_SQUAD],
             traffic_limit_mb=512,
             traffic_limit_strategy=TrafficLimitStrategy.DAY,
@@ -141,6 +142,7 @@ async def _enable_grace(settings_repository: SettingsRepository) -> None:
             fields_set=frozenset(
                 {
                     "enabled",
+                    "traffic_grace_enabled",
                     "internal_squads",
                     "traffic_limit_mb",
                     "traffic_limit_strategy",
@@ -242,6 +244,7 @@ def _panel_expire_at(store: FakeUserStore, panel_id: int) -> datetime:
     return datetime.fromisoformat(str(store[panel_id]["expireAt"]).replace("Z", "+00:00"))
 
 
+@pytest.mark.parametrize("limited", [False, True])
 async def test_expired_webhook_enters_grace(
     grace: _Grace,
     session: AsyncSession,
@@ -251,8 +254,9 @@ async def test_expired_webhook_enters_grace(
     plan_repository: PlanRepository,
     remnawave_store: FakeUserStore,
     config: AppConfig,
+    limited: bool,
 ) -> None:
-    await _enable_grace(settings_repository)
+    await _enable_grace(settings_repository, limited=limited)
     plan = await _paid_plan(plan_repository)
     before = await _expired(subscription_repository, user_repository, plan, remnawave_store, 94_001)
 
@@ -262,6 +266,8 @@ async def test_expired_webhook_enters_grace(
 
     after = await subscription_repository.get_by_id(before.id)
     assert after.status is SubscriptionStatus.EXPIRED
+    assert after.grace_reason == "EXPIRED"
+    assert after.traffic_grace_claimed_at is None
     assert truncate_to_ms(after.expire_at) == truncate_to_ms(before.expire_at)
     assert after.grace_until is not None
     assert after.grace_until > datetime_now() + timedelta(days=2)
@@ -273,6 +279,13 @@ async def test_expired_webhook_enters_grace(
     assert panel["trafficLimitBytes"] == 512 * MB_TO_BYTES
     assert panel["tag"] == "GRACE"
     assert panel["lastTrafficResetAt"] is not None
+    reset_at = panel["lastTrafficResetAt"]
+    await grace.webhook.system(
+        _webhook(config, "user.limited", 94_001, "LIMITED", after.grace_until)
+    )
+    assert panel["lastTrafficResetAt"] == reset_at
+    assert panel["trafficLimitBytes"] == 512 * MB_TO_BYTES
+    assert (await subscription_repository.get_by_id(before.id)).grace_reason == "EXPIRED"
     assert panel["droppedConnections"] == 1
     assert await _events(session, before.id) == ["SubscriptionGraceStartedEvent"]
 
@@ -1755,3 +1768,205 @@ async def test_restore_cron_goes_on_past_a_row_that_fails(
     await grace.restore.system()
 
     assert (await subscription_repository.get_by_id(fine.id)).panel_restore_due_at is None
+
+
+@pytest.mark.parametrize(("enabled", "reset"), [(False, False), (True, False), (True, True)])
+async def test_limited_grace_preserves_paid_counter(
+    grace: _Grace,
+    session: AsyncSession,
+    subscription_repository: SubscriptionRepository,
+    user_repository: UserRepository,
+    settings_repository: SettingsRepository,
+    plan_repository: PlanRepository,
+    remnawave_store: FakeUserStore,
+    enabled: bool,
+    reset: bool,
+) -> None:
+    await _enable_grace(settings_repository, limited=enabled)
+    plan = await _paid_plan(plan_repository)
+    panel_id = 94_073
+    before = await _expired(
+        subscription_repository,
+        user_repository,
+        plan,
+        remnawave_store,
+        panel_id,
+        expire_at=datetime_now() + timedelta(days=20),
+    )
+    panel = remnawave_store[panel_id]
+    panel["status"] = "LIMITED"
+    used = 100 * GB_TO_BYTES
+    panel["userTraffic"]["usedTrafficBytes"] = used
+    await session.execute(
+        update(Subscription)
+        .where(Subscription.id == before.id)
+        .values(
+            status=SubscriptionStatus.LIMITED,
+            url=panel["subscriptionUrl"],
+            traffic_limit_strategy=TrafficLimitStrategy.NO_RESET,
+        )
+    )
+    await session.flush()
+
+    await grace.enter.system(before.id)
+    after = await subscription_repository.get_by_id(before.id)
+    if not enabled:
+        assert after.grace_until is None
+        assert panel["trafficLimitBytes"] == used
+        assert panel["status"] == "LIMITED"
+        return
+    assert after.grace_reason == "LIMITED"
+    assert after.expire_at == before.expire_at
+    assert after.status is SubscriptionStatus.LIMITED
+    assert after.grace_until is not None
+    assert after.limited_grace_limit_bytes == used + 512 * MB_TO_BYTES
+    assert panel["trafficLimitBytes"] == after.limited_grace_limit_bytes
+    assert panel["userTraffic"]["usedTrafficBytes"] == used
+    assert panel["lastTrafficResetAt"] is None
+    assert panel["status"] == "ACTIVE"
+    assert panel["tag"] == "GRACE"
+    assert await _events(session, before.id) == ["SubscriptionGraceStartedEvent"]
+    # Replayed entry does not add another 512 MB.
+    panel["userTraffic"]["usedTrafficBytes"] += MB_TO_BYTES
+    await grace.enter.system(before.id)
+    assert panel["trafficLimitBytes"] == after.limited_grace_limit_bytes
+    assert await _events(session, before.id) == ["SubscriptionGraceStartedEvent"]
+    # Either the reserve is exhausted, or the paid counter has been reset.
+    if reset:
+        panel["userTraffic"]["usedTrafficBytes"] = 0
+        panel["lastTrafficResetAt"] = datetime_now().isoformat()
+        panel["status"] = "ACTIVE"
+    else:
+        panel["userTraffic"]["usedTrafficBytes"] = after.limited_grace_limit_bytes
+        panel["status"] = "LIMITED"
+    await grace.end.system(before.id)
+    final = await subscription_repository.get_by_id(before.id)
+    assert final.grace_until is None
+    assert final.expire_at == before.expire_at
+    assert panel["trafficLimitBytes"] == used
+    assert panel["userTraffic"]["usedTrafficBytes"] == (
+        0 if reset else after.limited_grace_limit_bytes
+    )
+    assert panel["tag"] == "PLAN"
+    assert panel["status"] == ("ACTIVE" if reset else "LIMITED")
+    if reset:
+        # A second exhausted quota episode has a newer observed reset.
+        panel["userTraffic"]["usedTrafficBytes"] = used
+        panel["status"] = "LIMITED"
+        await session.execute(
+            update(Subscription)
+            .where(Subscription.id == before.id)
+            .values(status=SubscriptionStatus.LIMITED)
+        )
+        await session.flush()
+    await grace.enter.system(before.id)
+    final = await subscription_repository.get_by_id(before.id)
+    assert (final.grace_until is not None) is reset
+
+
+@pytest.mark.parametrize("strategy", [TrafficLimitStrategy.DAY, TrafficLimitStrategy.NO_RESET])
+async def test_limited_webhook_retries_one_reserve_after_lost_response(
+    grace: _Grace,
+    session: AsyncSession,
+    subscription_repository: SubscriptionRepository,
+    user_repository: UserRepository,
+    settings_repository: SettingsRepository,
+    plan_repository: PlanRepository,
+    remnawave_sdk: RemnawaveSDK,
+    remnawave_store: FakeUserStore,
+    config: AppConfig,
+    monkeypatch: pytest.MonkeyPatch,
+    strategy: TrafficLimitStrategy,
+) -> None:
+    await _enable_grace(settings_repository, limited=True)
+    plan = await _paid_plan(plan_repository)
+    panel_id = 94_075
+    before = await _expired(
+        subscription_repository,
+        user_repository,
+        plan,
+        remnawave_store,
+        panel_id,
+        expire_at=datetime_now() + timedelta(days=2),
+    )
+    panel = remnawave_store[panel_id]
+    panel["status"] = "LIMITED"
+    panel["trafficLimitStrategy"] = strategy.value
+    used = 100 * GB_TO_BYTES + 37
+    panel["userTraffic"]["usedTrafficBytes"] = used
+    event = _webhook(
+        config,
+        "user.limited",
+        panel_id,
+        "LIMITED",
+        before.expire_at,
+        trafficLimitStrategy=strategy.value,
+        trafficLimitBytes=panel["trafficLimitBytes"],
+        activeInternalSquads=panel["activeInternalSquads"],
+        subscriptionUrl=panel["subscriptionUrl"],
+        tag="PLAN",
+    )
+    real_update = remnawave_sdk.users.update_user
+
+    async def timeout_after_write(request: Any) -> Any:
+        await real_update(request)
+        raise httpx.ReadTimeout("fake panel")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(remnawave_sdk.users, "update_user", timeout_after_write)
+        with pytest.raises(RetryableTaskError):
+            await grace.webhook.system(event)
+
+    claimed = await subscription_repository.get_by_id(before.id)
+    assert claimed.traffic_grace_claimed_at is not None
+    assert claimed.grace_started_at is None
+    assert claimed.grace_reason == "LIMITED"
+    assert claimed.expire_at == before.expire_at
+    if strategy is TrafficLimitStrategy.DAY:
+        tomorrow = claimed.traffic_grace_claimed_at + timedelta(days=1)
+        assert claimed.grace_until == tomorrow.replace(hour=0, minute=0, second=0, microsecond=0)
+    else:
+        assert claimed.grace_until == before.expire_at - timedelta(milliseconds=1)
+    assert _panel_expire_at(remnawave_store, panel_id) == claimed.grace_until
+    assert panel["trafficLimitStrategy"] == strategy.value
+    assert panel["trafficLimitBytes"] == used + 512 * MB_TO_BYTES
+    assert await _events(session, before.id) == []
+
+    await settings_repository.update_grace_settings(
+        UpdateGraceSettingsDto(traffic_limit_mb=1024, fields_set=frozenset({"traffic_limit_mb"}))
+    )
+    panel["userTraffic"]["usedTrafficBytes"] += MB_TO_BYTES
+    await grace.sweep.system()
+    await grace.enter.system(before.id)
+    finished = await subscription_repository.get_by_id(before.id)
+    assert finished.grace_started_at is not None
+    assert finished.traffic_grace_claimed_at == claimed.traffic_grace_claimed_at
+    assert finished.expire_at == before.expire_at
+    assert finished.grace_until == claimed.grace_until
+    assert finished.traffic_limit == 100
+    assert finished.grace_traffic_budget_mb == 512
+    assert panel["trafficLimitBytes"] == used + 512 * MB_TO_BYTES
+    assert panel["userTraffic"]["usedTrafficBytes"] == used + MB_TO_BYTES
+    assert panel["lastTrafficResetAt"] is None
+    assert await _events(session, before.id) == ["SubscriptionGraceStartedEvent"]
+
+    panel["lastTrafficResetAt"] = datetime_now().isoformat()
+    panel["userTraffic"]["usedTrafficBytes"] = 0
+    await grace.webhook.system(
+        _webhook(
+            config,
+            "user.traffic_reset",
+            panel_id,
+            "ACTIVE",
+            claimed.grace_until,
+            subscriptionUrl=panel["subscriptionUrl"],
+        )
+    )
+    restored = await subscription_repository.get_by_id(before.id)
+    assert restored.grace_until is None
+    assert restored.status is SubscriptionStatus.ACTIVE
+    assert restored.expire_at == before.expire_at
+    assert _panel_expire_at(remnawave_store, panel_id) == before.expire_at
+    assert panel["trafficLimitBytes"] == 100 * GB_TO_BYTES
+    assert panel["trafficLimitStrategy"] == strategy.value
+    assert panel["userTraffic"]["usedTrafficBytes"] == 0
