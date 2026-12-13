@@ -37,6 +37,31 @@ def remaining_term_credit(
     return total
 
 
+def periodic_remaining_credit(
+    segments: Iterable[CreditSegmentDto],
+    *,
+    now: datetime,
+    expire_at: datetime,
+    period_start: datetime,
+    period_end: datetime,
+    traffic_left: Decimal,
+    convert: Convert,
+) -> Decimal:
+    """Credit future funded periods in full and cap only the current period."""
+    if not period_start <= now < period_end:
+        raise ValueError("Invalid current traffic period")
+    terms = list(segments)
+    end = min(period_end, expire_at)
+    if end <= now:
+        return ZERO_AMOUNT
+    future = remaining_term_credit(terms, now=end, expire_at=expire_at, convert=convert)
+    remaining = remaining_term_credit(terms, now=now, expire_at=expire_at, convert=convert)
+    funded = remaining_term_credit(terms, now=period_start, expire_at=expire_at, convert=convert)
+    current = max(ZERO_AMOUNT, remaining - future)
+    paid = max(ZERO_AMOUNT, funded - future)
+    return future + min(current, paid * min(Decimal(1), max(ZERO_AMOUNT, traffic_left)))
+
+
 def traffic_pace(
     segments: Iterable[CreditSegmentDto],
     *,

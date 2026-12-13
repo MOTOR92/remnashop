@@ -62,6 +62,7 @@ class PriceQuote:
     change_credit: Decimal = ZERO_AMOUNT
     # days a change to a fixed-term plan adds for the unused part of the old one
     change_credit_days: int = 0
+    change_credit_monthly_price: Optional[Decimal] = None
 
 
 @dataclass(frozen=True, kw_only=True)

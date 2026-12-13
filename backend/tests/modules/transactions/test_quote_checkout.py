@@ -1,24 +1,30 @@
 from dataclasses import replace
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from typing import Optional
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
 from remnapy import RemnawaveSDK
+from remnapy.enums import TrafficLimitStrategy
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import AppConfig
+from app.core.constants import GB_TO_BYTES
 from app.core.db.models import Transaction
 from app.core.db.uow import UnitOfWork
 from app.core.enums import (
+    CreditSegmentKind,
     Currency,
     DiscountSource,
     PaymentGatewayType,
     PaymentMethodKind,
     PlanAvailability,
     PlanType,
+    PurchaseType,
+    SubscriptionStatus,
     TransactionStatus,
 )
 from app.core.error_codes import ErrorCode
@@ -45,9 +51,17 @@ from app.modules.settings import GetAccessSettingsUseCase
 from app.modules.settings.dto import UpdateShopSettingsDto
 from app.modules.settings.repository import SettingsRepository
 from app.modules.subscriptions import SubscriptionRepository
+from app.modules.subscriptions.credit_segment_repository import CreditSegmentRepository
+from app.modules.subscriptions.dto import CreateSubscriptionDto
+from app.modules.subscriptions.idempotency_repository import PurchaseIdempotencyRepository
+from app.modules.subscriptions.tasks import purchase_subscription_task
+from app.modules.subscriptions.usecases import FulfillPurchaseUseCase, PurchaseSubscriptionUseCase
 from app.modules.transactions.checkout_pricing import CheckoutPricer
 from app.modules.transactions.dto import QuoteCheckoutDto
+from app.modules.transactions.fulfillment import settle_verified_payment
+from app.modules.transactions.gateways.base import ProviderPayment
 from app.modules.transactions.repository import TransactionRepository
+from app.modules.transactions.unpaid_orders import FreeOrderFailer, PaidOrderHolder
 from app.modules.transactions.usecases import CreateCheckoutUseCase, QuoteCheckoutUseCase
 from app.modules.transactions.waitlist_repository import WaitlistRepository
 from app.modules.translations import TranslationRepository
@@ -57,7 +71,12 @@ from tests.fakes.dispatch import RecordingDispatch
 from tests.fakes.payment_texts import FixedPaymentTexts
 from tests.fakes.recurring import make_recurring_checkout
 from tests.fakes.remnawave import FakeUserStore, _user_payload
-from tests.modules.subscriptions.factories import make_change_credit_calculator, make_eligibility
+from tests.modules.subscriptions.factories import (
+    add_paid_term,
+    make_change_credit_calculator,
+    make_eligibility,
+    make_plan_snapshot,
+)
 from tests.modules.transactions.test_repository import _order_dto
 from tests.modules.transactions.test_usecases import (
     _checkout_dto,
@@ -637,3 +656,154 @@ async def test_checkout_rechecks_the_plan_discount_limit_under_the_lock(
 
     assert error.value.code is ErrorCode.PRICE_CHANGED
     assert await _order_count(gateway_repository.session, actor.id) == before
+
+
+@pytest.mark.parametrize(
+    ("used_gb", "monthly", "days"),
+    [(80, 300, 66), (100, 300, 60), (100, 500, 36), (100, None, 75), (100, 0, 75)],
+)
+async def test_periodic_credit_survives_paid_change_and_redelivery(
+    used_gb: int,
+    monthly: Optional[int],
+    days: int,
+    quote_use_case: QuoteCheckoutUseCase,
+    checkout_use_case: CreateCheckoutUseCase,
+    purchase_subscription_use_case: PurchaseSubscriptionUseCase,
+    _active_yookassa: None,
+    actor: UserDto,
+    plan: PlanDto,
+    plan_repository: PlanRepository,
+    subscription_repository: SubscriptionRepository,
+    transaction_repository: TransactionRepository,
+    user_repository: UserRepository,
+    event_publisher: EventPublisher,
+    uow: UnitOfWork,
+    remnawave_store: FakeUserStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Ten days into April, with 60 more paid days after May 1.
+    start = datetime(datetime_now().year + 1, 4, 1, tzinfo=timezone.utc)
+    now = start + timedelta(days=10)
+    monkeypatch.setattr(
+        "app.modules.transactions.usecases.quote_checkout.datetime_now", lambda: now
+    )
+    monkeypatch.setattr(
+        "app.modules.subscriptions.usecases.purchase_subscription.change.datetime_now", lambda: now
+    )
+    durations = [SetPlanDurationDto(days=90, order_index=0, base_price=Decimal("720"))]
+    if monthly is not None:
+        durations.append(SetPlanDurationDto(days=30, order_index=1, base_price=Decimal(monthly)))
+    await plan_repository.set_durations(plan.id, durations)
+    old = await subscription_repository.create(
+        CreateSubscriptionDto(
+            user_id=actor.id,
+            remnawave_user_id=820_390,
+            status=SubscriptionStatus.LIMITED if used_gb == 100 else SubscriptionStatus.ACTIVE,
+            traffic_limit=100,
+            traffic_limit_strategy=TrafficLimitStrategy.MONTH,
+            device_limit=3,
+            expire_at=start + timedelta(days=90),
+            url="https://example.com/sub/820390",
+            plan_snapshot=make_plan_snapshot(
+                plan_id=plan.id + 1,
+                price_paid=Decimal("900"),
+                duration_days=90,
+                traffic_limit_strategy=TrafficLimitStrategy.MONTH,
+            ),
+        )
+    )
+    await add_paid_term(subscription_repository.session, old)
+    other_id = await _seed_subscription(
+        subscription_repository, user_id=actor.id, remnawave_user_id=820_391, plan_id=plan.id
+    )
+    other = await subscription_repository.get_by_id(other_id)
+    remnawave_store[other.remnawave_user_id] = _user_payload(
+        user_id=other.remnawave_user_id, username="other", expire_at=other.expire_at
+    )
+    remnawave_store[other.remnawave_user_id]["userTraffic"]["usedTrafficBytes"] = 1234
+    panel = _user_payload(
+        user_id=old.remnawave_user_id,
+        username="periodic-change",
+        expire_at=old.expire_at,
+        traffic_limit_bytes=100 * GB_TO_BYTES,
+        traffic_limit_strategy="MONTH",
+    )
+    panel["createdAt"] = start.isoformat()
+    panel["status"] = old.status.value
+    panel["userTraffic"]["usedTrafficBytes"] = used_gb * GB_TO_BYTES
+    remnawave_store[old.remnawave_user_id] = panel
+    quote = await quote_use_case(
+        actor,
+        QuoteCheckoutDto(
+            plan_id=plan.id,
+            duration_days=90,
+            currency=Currency.RUB,
+            change_subscription_id=old.id,
+        ),
+    )
+    assert quote.change_credit_days == days
+    result = await checkout_use_case(
+        actor,
+        replace(
+            _checkout_dto(actor, plan),
+            duration_days=90,
+            purchase_type=PurchaseType.CHANGE,
+            target_subscription_id=old.id,
+        ),
+    )
+    order = await transaction_repository.get_by_id(result.order_id)
+    assert order.plan_snapshot.change_credit_monthly_price == (
+        Decimal(monthly) if monthly else None
+    )
+    assert order.final_price == quote.final_price == Decimal("720")
+    # Editing the catalogue after checkout cannot reprice a queued change.
+    await plan_repository.set_durations(
+        plan.id, [SetPlanDurationDto(days=30, order_index=0, base_price=Decimal("999"))]
+    )
+    dispatch = RecordingDispatch()
+    assert await settle_verified_payment(
+        order,
+        ProviderPayment(
+            paid=True,
+            amount=order.final_price,
+            reference=order.idempotency_key,
+            currency=order.currency.value,
+            provider_payment_id=order.external_payment_id,
+        ),
+        transaction_repository=transaction_repository,
+        user_repository=user_repository,
+        event_publisher=event_publisher,
+        uow=uow,
+        dispatch=dispatch,
+    )
+    assert (await transaction_repository.get_by_id(order.id)).status is TransactionStatus.PAID
+    (message,) = dispatch.messages
+    fulfill = FulfillPurchaseUseCase(
+        user_repository,
+        purchase_subscription_use_case,
+        FreeOrderFailer(transaction_repository, user_repository),
+        PaidOrderHolder(transaction_repository, event_publisher),
+        uow,
+    )
+    task = purchase_subscription_task.original_func.__dishka_orig_func__
+    await task(**message, use_case=fulfill)
+    changed = await subscription_repository.find_by_remnawave_user_id(old.remnawave_user_id)
+    assert changed is not None and changed.id != old.id
+    assert changed.plan_snapshot.plan_id == plan.id
+    assert changed.expire_at == now.replace(month=7) + timedelta(days=days)
+    claims = PurchaseIdempotencyRepository(subscription_repository.session)
+    assert await claims.find_subscription_id(order.idempotency_key) == changed.id
+    segments = CreditSegmentRepository(subscription_repository.session)
+    before = await segments.list_for(changed.id)
+    (carried,) = [s for s in before if s.kind is CreditSegmentKind.CARRIED]
+    assert carried.paid == Decimal("660" if used_gb == 80 else "600")
+    assert carried.seconds == days * 86400
+
+    remnawave_store[old.remnawave_user_id]["userTraffic"]["usedTrafficBytes"] = 5678
+    await task(**message, use_case=fulfill)
+    assert remnawave_store[old.remnawave_user_id]["userTraffic"]["usedTrafficBytes"] == 5678
+    assert remnawave_store[other.remnawave_user_id]["userTraffic"]["usedTrafficBytes"] == 1234
+    assert await claims.find_subscription_id(order.idempotency_key) == changed.id
+    assert await subscription_repository.find_by_remnawave_user_id(old.remnawave_user_id) == changed
+    assert await segments.list_for(changed.id) == before
+    assert await subscription_repository.get_by_id(other_id) == other

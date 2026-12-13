@@ -68,6 +68,7 @@ def quote_price(
     user: UserDto,
     rates: CurrencyRateTable,
     *,
+    for_change: bool = False,
     change_credit: Decimal = ZERO_AMOUNT,
     method_markup_percent: Decimal = ZERO_AMOUNT,
     gateway_min_amount: Optional[Decimal] = None,
@@ -102,7 +103,18 @@ def quote_price(
         if base_price > 0:
             method_base_price = max(marked_up_base, gateway_min_amount)
 
+    monthly_price = None
+    if for_change and duration_days > 0:
+        for duration in plan.sellable_durations():
+            if duration.days == 30:
+                amount = price_for(duration.base_price, duration.overrides, currency, rates)
+                regular = apply_markup(amount, rate, user.markup_percent)
+                if regular > 0:
+                    monthly_price = regular
+                break
+
     return PriceQuote(
+        change_credit_monthly_price=monthly_price,
         base_price=base_price,
         discount_percent=discount_percent,
         discount_source=discount_source,

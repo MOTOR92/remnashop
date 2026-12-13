@@ -62,6 +62,7 @@ class PlanSnapshot:
     # a custom emoji, and the plain glyph shown where it can't render
     icon_emoji_id: Optional[str] = None
     icon_emoji_fallback: Optional[str] = None
+    change_credit_monthly_price: Optional[Decimal] = None
 
     def display_name(self, locale: Locale) -> str:
         return self.names.get(locale, self.name)
@@ -100,6 +101,11 @@ class PlanSnapshot:
             "names": {locale.value: name for locale, name in self.names.items()},
             "icon_emoji_id": self.icon_emoji_id,
             "icon_emoji_fallback": self.icon_emoji_fallback,
+            **(
+                {"change_credit_monthly_price": str(self.change_credit_monthly_price)}
+                if self.change_credit_monthly_price is not None
+                else {}
+            ),
         }
 
     @classmethod
@@ -121,6 +127,11 @@ class PlanSnapshot:
             names={Locale(locale): name for locale, name in (data.get("names") or {}).items()},
             icon_emoji_id=data.get("icon_emoji_id"),
             icon_emoji_fallback=data.get("icon_emoji_fallback"),
+            change_credit_monthly_price=(
+                Decimal(data["change_credit_monthly_price"])
+                if data.get("change_credit_monthly_price") is not None
+                else None
+            ),
         )
 
     @classmethod
@@ -132,6 +143,7 @@ class PlanSnapshot:
         currency: Currency,
         duration_days: int,
         is_trial: bool = False,
+        change_credit_monthly_price: Optional[Decimal] = None,
     ) -> "PlanSnapshot":
         return cls(
             plan_id=plan.id,
@@ -150,6 +162,7 @@ class PlanSnapshot:
             names=plan.localized_names(),
             icon_emoji_id=plan.icon_emoji_id,
             icon_emoji_fallback=plan.icon_emoji_fallback,
+            change_credit_monthly_price=change_credit_monthly_price,
         )
 
 

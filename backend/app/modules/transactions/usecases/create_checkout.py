@@ -387,6 +387,7 @@ class CreateCheckoutUseCase(UseCase[CreateCheckoutDto, CheckoutResultDto, UserDt
             data.duration_days,
             currency,
             user,
+            for_change=data.purchase_type is PurchaseType.CHANGE,
             change_credit=change_credit,
             method_markup_percent=await self._pricer.method_markup(
                 data.gateway_type, data.payment_method
@@ -514,6 +515,7 @@ class CreateCheckoutUseCase(UseCase[CreateCheckoutDto, CheckoutResultDto, UserDt
                     price_paid=quote.plan_price,
                     currency=terms.currency,
                     duration_days=data.duration_days,
+                    change_credit_monthly_price=quote.change_credit_monthly_price,
                 ),
                 duration_days=data.duration_days,
                 currency=terms.currency,
