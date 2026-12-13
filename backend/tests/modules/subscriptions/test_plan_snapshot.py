@@ -52,6 +52,18 @@ def test_round_trips_with_no_squads() -> None:
     assert restored == snapshot
 
 
+def test_core_reset_ownership_is_saved_in_snapshot() -> None:
+    snapshot = make_plan_snapshot(
+        traffic_limit_strategy=TrafficLimitStrategy.MONTH_ROLLING, traffic_reset_by_core=True
+    )
+    assert PlanSnapshot.from_json(snapshot.to_json()) == snapshot
+    legacy = snapshot.to_json()
+    del legacy["traffic_reset_by_core"]
+    native = PlanSnapshot.from_json(legacy)
+    assert native.traffic_reset_by_core is False
+    assert native.terms_differ(snapshot)
+
+
 def test_reads_a_snapshot_written_before_the_tag_as_untagged() -> None:
     data = make_plan_snapshot().to_json()
     del data["tag"]

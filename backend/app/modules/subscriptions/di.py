@@ -25,6 +25,7 @@ from app.modules.subscriptions.tasks import (
     purchase_subscription_task,
     run_panel_sync_task,
 )
+from app.modules.subscriptions.traffic_cycle_repository import TrafficCycleRepository
 from app.modules.subscriptions.trial_captcha import TrialCaptcha
 from app.modules.subscriptions.trial_revocation import TrialRevocationService
 from app.modules.subscriptions.usage import PanelTrafficUsage
@@ -95,6 +96,7 @@ class SubscriptionsProvider(Provider):
 
     services = provide_all(
         SubscriptionRepository,
+        TrafficCycleRepository,
         CreditSegmentRepository,
         DeviceNameRepository,
         SubscriptionStatsRepository,

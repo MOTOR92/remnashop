@@ -54,6 +54,7 @@ class PlanSnapshot:
     device_limit: int
     traffic_limit_strategy: TrafficLimitStrategy
     is_trial: bool
+    traffic_reset_by_core: bool = False
     internal_squads: list[UUID] = field(default_factory=list)
     external_squad: Optional[UUID] = None
     tag: Optional[str] = None
@@ -72,12 +73,14 @@ class PlanSnapshot:
             self.traffic_limit,
             self.device_limit,
             self.traffic_limit_strategy,
+            self.traffic_reset_by_core,
             sorted(self.internal_squads),
             self.external_squad,
         ) != (
             other.traffic_limit,
             other.device_limit,
             other.traffic_limit_strategy,
+            other.traffic_reset_by_core,
             sorted(other.internal_squads),
             other.external_squad,
         )
@@ -93,6 +96,7 @@ class PlanSnapshot:
             "traffic_limit": self.traffic_limit,
             "device_limit": self.device_limit,
             "traffic_limit_strategy": self.traffic_limit_strategy.value,
+            **({"traffic_reset_by_core": True} if self.traffic_reset_by_core else {}),
             "is_trial": self.is_trial,
             "internal_squads": [str(squad) for squad in self.internal_squads],
             "external_squad": str(self.external_squad) if self.external_squad else None,
@@ -114,6 +118,7 @@ class PlanSnapshot:
             traffic_limit=data["traffic_limit"],
             device_limit=data["device_limit"],
             traffic_limit_strategy=TrafficLimitStrategy(data["traffic_limit_strategy"]),
+            traffic_reset_by_core=data.get("traffic_reset_by_core", False) is True,
             is_trial=data["is_trial"],
             internal_squads=[UUID(squad) for squad in data["internal_squads"]],
             external_squad=UUID(data["external_squad"]) if data["external_squad"] else None,
@@ -143,6 +148,7 @@ class PlanSnapshot:
             traffic_limit=plan.traffic_limit,
             device_limit=plan.device_limit,
             traffic_limit_strategy=plan.traffic_limit_strategy,
+            traffic_reset_by_core=plan.traffic_reset_by_core and not (plan.is_trial or is_trial),
             is_trial=plan.is_trial or is_trial,
             internal_squads=plan.internal_squads,
             external_squad=plan.external_squad,
@@ -214,6 +220,10 @@ class SubscriptionDto(BaseDto, TimestampMixin):
     expire_at: datetime
     url: str
     plan_snapshot: PlanSnapshot
+    traffic_cycle_anchor_at: Optional[datetime] = None
+    traffic_cycle_period_days: Optional[int] = None
+    traffic_cycle_next_at: Optional[datetime] = None
+    traffic_cycle_last_reset_at: Optional[datetime] = None
     device_single_reset_at: Optional[datetime] = None
     device_all_reset_at: Optional[datetime] = None
     link_reset_at: Optional[datetime] = None
@@ -230,6 +240,18 @@ class SubscriptionDto(BaseDto, TimestampMixin):
     expiry_disable_handled_at: Optional[datetime] = None
     expiry_disable_warned_at: Optional[datetime] = None
     addon_entitlements: list[AddOnEntitlementDto] = Field(default_factory=list)
+
+    @property
+    def managed_traffic_cycle(self) -> bool:
+        return self.traffic_cycle_anchor_at is not None
+
+    @property
+    def traffic_reset_at(self) -> Optional[datetime]:
+        if self.traffic_cycle_next_at is None or self.traffic_cycle_next_at >= self.expire_at:
+            return None
+        if self.status not in LIVE_STATUSES:
+            return None
+        return self.traffic_cycle_next_at
 
     @property
     def is_unlimited(self) -> bool:
@@ -357,6 +379,10 @@ class CreateSubscriptionDto:
     panel_created_at: Optional[datetime] = None
     term_anchor_day: Optional[int] = None
     replaced_paid: bool = False
+    traffic_cycle_anchor_at: Optional[datetime] = None
+    traffic_cycle_period_days: Optional[int] = None
+    traffic_cycle_next_at: Optional[datetime] = None
+    traffic_cycle_last_reset_at: Optional[datetime] = None
 
 
 @dataclass(frozen=True, kw_only=True)

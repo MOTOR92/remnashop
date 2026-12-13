@@ -58,6 +58,7 @@ class PlanDto(BaseDto, TimestampMixin):
     type: PlanType
     availability: PlanAvailability = PlanAvailability.ALL
     traffic_limit_strategy: TrafficLimitStrategy = TrafficLimitStrategy.NO_RESET
+    traffic_reset_by_core: bool = False
     traffic_limit: int
     device_limit: int
     allowed_telegram_ids: list[int] = Field(default_factory=list)
@@ -162,6 +163,7 @@ class CreatePlanDto:
     icon_emoji_id: Optional[str] = None
     icon_emoji_fallback: Optional[str] = None
     traffic_limit_strategy: TrafficLimitStrategy = TrafficLimitStrategy.NO_RESET
+    traffic_reset_by_core: bool = False
     is_trial: bool = False
     allow_bonus_days: bool = True
     allow_promocodes: bool = True
@@ -183,6 +185,7 @@ class UpdatePlanDto:
     icon_emoji_fallback: Optional[str] = None
     type: Optional[PlanType] = None
     traffic_limit_strategy: Optional[TrafficLimitStrategy] = None
+    traffic_reset_by_core: Optional[bool] = None
     traffic_limit: Optional[int] = None
     device_limit: Optional[int] = None
     is_active: Optional[bool] = None
